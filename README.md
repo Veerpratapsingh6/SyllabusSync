@@ -83,7 +83,6 @@ npm run build
 - [docs/API_OVERVIEW.md](docs/API_OVERVIEW.md) — Complete API & 21-page inventory
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Pilot & production deployment guide
 - [docs/BACKUP_RECOVERY.md](docs/BACKUP_RECOVERY.md) — PostgreSQL & R2 backup/recovery runbook
-- [MASTER_PROMPT.md](MASTER_PROMPT.md) — Authoritative project specification
 
 ## Known Limitations
 

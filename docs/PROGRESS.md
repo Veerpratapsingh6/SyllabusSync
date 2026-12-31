@@ -1,6 +1,6 @@
 # SyllabusSync — Development Progress Report
 
-Maintained across every phase as required by `MASTER_PROMPT.md`.
+Maintained across every development phase.
 
 | Phase | Title | Status | Notes |
 | :--- | :--- | :--- | :--- |

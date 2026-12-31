@@ -59,6 +59,12 @@ jobs:
         run: |
           psql -h localhost -U syllabussync -d syllabussync_test -c "CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS vector;"
 
+      - name: Run Alembic migrations
+        run: alembic upgrade head
+
+      - name: Verify Alembic migration head
+        run: alembic current --verbose
+
       - name: Lint with Ruff
         run: ruff check app tests
 

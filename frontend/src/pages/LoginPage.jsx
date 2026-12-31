@@ -41,11 +41,11 @@ export function LoginPage() {
       <div className="mx-auto flex max-w-md flex-col justify-center px-4 py-14 sm:py-20">
         <Card className="border-line-strong p-7 sm:p-8">
           <div className="mb-6 flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-electric/15 text-electric-soft ring-1 ring-inset ring-electric/35">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] text-[#444444]">
               <BookOpen className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="font-display text-xl font-bold text-ivory">Sign in</h1>
+              <h1 className="font-display text-xl font-bold text-[#111111]">Sign in</h1>
               <p className="text-xs text-muted">Continue to SyllabusSync</p>
             </div>
           </div>
@@ -81,7 +81,7 @@ export function LoginPage() {
             <div className="flex justify-end">
               <Link
                 to="/forgot-password"
-                className="text-xs font-medium text-electric-soft hover:text-ivory hover:underline"
+                className="text-xs font-medium text-[#444444] hover:text-[#111111] hover:underline"
               >
                 Forgot password?
               </Link>
@@ -94,7 +94,7 @@ export function LoginPage() {
 
           <p className="mt-6 border-t border-line pt-5 text-center text-sm text-muted">
             New to SyllabusSync?{' '}
-            <Link to="/register" className="font-semibold text-lime hover:underline">
+            <Link to="/register" className="font-semibold text-[#111111] hover:underline">
               Create a free account
             </Link>
           </p>

@@ -38,7 +38,7 @@ export function VerifyEmailPage() {
     <PublicLayout>
       <div className="mx-auto max-w-md px-4 py-16">
         <Card className="border-line-strong p-7 text-center sm:p-8">
-          <h1 className="font-display text-xl font-bold text-ivory">Email Verification</h1>
+          <h1 className="font-display text-xl font-bold text-[#111111]">Email Verification</h1>
           <div className="mt-5 text-left">
             {status === 'verifying' && <Alert variant="info">Verifying your email address...</Alert>}
             {status === 'success' && <Alert variant="success">{message}</Alert>}

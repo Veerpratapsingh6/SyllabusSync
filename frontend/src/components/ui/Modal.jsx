@@ -16,7 +16,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-md' })
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/80 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px] transition-opacity"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -25,16 +25,16 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-md' })
       }}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-2xl border border-line-strong bg-card p-6 shadow-card-hover`}
+        className={`w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-xl border border-[#E5E5E5] bg-white p-6 shadow-xl`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
-          <h2 id="modal-title" className="text-lg font-semibold tracking-tight text-ivory">
+        <div className="flex items-start justify-between gap-4 border-b border-[#E5E5E5] pb-4">
+          <h2 id="modal-title" className="text-lg font-semibold tracking-tight text-[#111111]">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ivory"
+            className="rounded-lg p-1.5 text-[#666666] transition-colors hover:bg-[#F2F2F2] hover:text-[#111111]"
             aria-label="Close dialog"
           >
             <X className="h-4 w-4" />
@@ -58,7 +58,7 @@ export function ConfirmDialog({
 }) {
   return (
     <Modal open={open} onClose={onClose} title={title}>
-      <p className="text-sm leading-relaxed text-muted">{description}</p>
+      <p className="text-sm leading-relaxed text-[#666666]">{description}</p>
       {children && <div className="mt-4">{children}</div>}
       <div className="mt-6 flex flex-wrap justify-end gap-2.5">
         <Button variant="outline" onClick={onClose} disabled={loading}>

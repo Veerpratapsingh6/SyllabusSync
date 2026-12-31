@@ -73,11 +73,11 @@ export function RegisterPage() {
       <div className="mx-auto flex max-w-md flex-col justify-center px-4 py-12 sm:py-16">
         <Card className="border-line-strong p-7 sm:p-8">
           <div className="mb-6 flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lime/15 text-lime ring-1 ring-inset ring-lime/35">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] text-[#111111]">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="font-display text-xl font-bold text-ivory">Create account</h1>
+              <h1 className="font-display text-xl font-bold text-[#111111]">Create account</h1>
               <p className="text-xs text-muted">100% free across every university</p>
             </div>
           </div>
@@ -135,7 +135,7 @@ export function RegisterPage() {
                 return (
                   <li
                     key={rule.id}
-                    className={`flex items-center gap-1.5 transition-colors ${passed ? 'text-lime' : 'text-muted'}`}
+                    className={`flex items-center gap-1.5 transition-colors ${passed ? 'text-[#111111]' : 'text-muted'}`}
                   >
                     {passed ? (
                       <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -166,7 +166,7 @@ export function RegisterPage() {
 
           <p className="mt-6 border-t border-line pt-5 text-center text-sm text-muted">
             Already have an account?{' '}
-            <Link to="/login" className="font-semibold text-electric-soft hover:underline">
+            <Link to="/login" className="font-semibold text-[#444444] hover:underline">
               Sign in
             </Link>
           </p>

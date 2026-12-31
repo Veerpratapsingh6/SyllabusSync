@@ -7,9 +7,13 @@ let accessToken = null;
 let csrfToken = null;
 let refreshPromise = null;
 let onSessionExpired = null;
+let sessionExpiredNotified = false;
 
 export function setAuthTokens({ access, csrf }) {
   accessToken = access ?? null;
+  if (access) {
+    sessionExpiredNotified = false;
+  }
   if (csrf !== undefined) {
     csrfToken = csrf ?? null;
   }
@@ -129,7 +133,8 @@ apiClient.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${refreshed.access_token}`;
         return apiClient(originalRequest);
       }
-      if (onSessionExpired) {
+      if (onSessionExpired && !sessionExpiredNotified) {
+        sessionExpiredNotified = true;
         onSessionExpired();
       }
     }

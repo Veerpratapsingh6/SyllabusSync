@@ -214,7 +214,8 @@ def test_all_40_tables_present_and_match_metadata() -> None:
     inspector = inspect(engine)
     db_tables = set(inspector.get_table_names(schema="public")) - {"alembic_version"}
     orm_tables = set(Base.metadata.tables.keys())
-    assert len(orm_tables) == 40
+    # 40 original Phase 1 tables + 6 additive Phase A tables + 3 additive Phase G tables = 49
+    assert len(orm_tables) == 49
     assert db_tables == orm_tables
 
 
@@ -497,9 +498,7 @@ def test_topic_subtopic_composite_fk_on_all_children(
         db.flush()
 
 
-def test_circular_fks_uploads_versions_runs(
-    db: Session, fixture_graph: dict[str, object]
-) -> None:
+def test_circular_fks_uploads_versions_runs(db: Session, fixture_graph: dict[str, object]) -> None:
     user = fixture_graph["user"]
     upload = SyllabusUpload(
         user_id=user.id,
@@ -538,9 +537,7 @@ def test_circular_fks_uploads_versions_runs(
     assert upload.latest_run_id == run.id
 
 
-def test_coverage_evidence_check_constraints(
-    db: Session, fixture_graph: dict[str, object]
-) -> None:
+def test_coverage_evidence_check_constraints(db: Session, fixture_graph: dict[str, object]) -> None:
     t1, res1, admin = fixture_graph["t1"], fixture_graph["res1"], fixture_graph["admin"]
 
     def _make(**overrides: object) -> CoverageEvidence:
@@ -568,6 +565,11 @@ def test_coverage_evidence_check_constraints(
         with pytest.raises(IntegrityError), db.begin_nested():
             db.add(_make(evidence_tier=bad_tier, ai_coverage_status="missing"))
             db.flush()
+
+    # official_syllabus_toc proves syllabus membership, NOT resource absence.
+    with pytest.raises(IntegrityError), db.begin_nested():
+        db.add(_make(evidence_tier="official_syllabus_toc", ai_coverage_status="missing"))
+        db.flush()
 
     for bad_tier in ("tier3_title_metadata_only", "none_insufficient"):
         with pytest.raises(IntegrityError), db.begin_nested():
@@ -765,9 +767,7 @@ def test_admin_activity_logs_append_only(db: Session, fixture_graph: dict[str, o
         db.flush()
 
 
-def test_null_safe_expression_unique_indexes(
-    db: Session, fixture_graph: dict[str, object]
-) -> None:
+def test_null_safe_expression_unique_indexes(db: Session, fixture_graph: dict[str, object]) -> None:
     user, u1, t1, res1, sv1 = (
         fixture_graph["user"],
         fixture_graph["u1"],

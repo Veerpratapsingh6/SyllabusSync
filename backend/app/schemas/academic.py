@@ -442,3 +442,32 @@ class AdminStatsOut(BaseModel):
     resources: int
     open_reports: int
     pending_submissions: int
+
+
+# ---------- Phase B: User-Scoped Multi-Subject Selection ----------
+class SelectedSubjectItemOut(BaseModel):
+    subject_id: uuid.UUID
+    semester_id: uuid.UUID
+    semester_number: int
+    semester_label: str
+    code: str
+    title: str
+    credits: float
+    subject_type: str
+    priority_order: int
+    unit_count: int
+    topic_count: int
+
+
+class SelectedSubjectsResponse(BaseModel):
+    syllabus_version_id: uuid.UUID
+    preferred_language: Literal["en", "hi", "both"]
+    total_available_subjects: int
+    selected_count: int
+    selected_subject_ids: list[uuid.UUID] = Field(default_factory=list)
+    selected_subjects: list[SelectedSubjectItemOut] = Field(default_factory=list)
+
+
+class SelectedSubjectsUpdateRequest(BaseModel):
+    subject_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
+    preferred_language: Literal["en", "hi", "both"] | None = None

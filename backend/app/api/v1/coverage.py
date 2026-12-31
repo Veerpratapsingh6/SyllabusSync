@@ -14,7 +14,6 @@ from app.dependencies import (
     require_roles,
     verify_origin_allowed,
 )
-from app.models.academic import Subject
 from app.models.user import User
 from app.schemas.coverage import (
     CoverageAnalyzeRequest,
@@ -80,13 +79,20 @@ def enqueue_coverage_analysis(
             message="Provide subject_id or topic_ids to analyze coverage.",
             status_code=400,
         )
-    if payload.subject_id is not None and db.get(Subject, payload.subject_id) is None:
-        raise AppError(code="NOT_FOUND", message="Subject not found.", status_code=404)
+    if payload.subject_id is not None:
+        coverage_analysis_service.assert_subject_coverage_access(
+            db, subject_id=payload.subject_id, user=actor
+        )
+    if payload.topic_ids:
+        for tid in payload.topic_ids:
+            coverage_analysis_service.assert_topic_coverage_access(db, topic_id=tid, user=actor)
 
     job_payload = {
         "subject_id": str(payload.subject_id) if payload.subject_id else None,
         "topic_ids": [str(t) for t in payload.topic_ids] if payload.topic_ids else [],
         "resource_ids": [str(r) for r in payload.resource_ids] if payload.resource_ids else [],
+        "preferred_language": payload.preferred_language,
+        "actor_id": str(actor.id),
         "force": payload.force,
     }
     dedup_key = "subject_id" if payload.subject_id else None
@@ -119,8 +125,21 @@ def run_subject_coverage_now(
     """Run evidence-based analysis synchronously for a subject (contributor/admin)."""
     check_auth_rate_limit(request, bucket="coverage_analyze")
     verify_origin_allowed(request)
-    summary = coverage_analysis_service.analyze_batch(db, subject_id=subject_id, force=force)
+    coverage_analysis_service.assert_subject_coverage_access(db, subject_id=subject_id, user=actor)
+    summary = coverage_analysis_service.analyze_batch(
+        db, subject_id=subject_id, user=actor, force=force
+    )
     return {"subject_id": str(subject_id), "requested_by": str(actor.id), **summary}
+
+
+@router.get("/coverage/{evidence_id}/history", response_model=list[CoverageEvidenceOut])
+def get_evidence_supersession_history(
+    evidence_id: uuid.UUID,
+    user: User | None = Depends(get_optional_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> list[CoverageEvidenceOut]:
+    rows = coverage_analysis_service.get_evidence_history(db, evidence_id=evidence_id, user=user)
+    return [CoverageEvidenceOut(**r) for r in rows]
 
 
 @router.patch("/coverage/{evidence_id}/verify", response_model=CoverageEvidenceOut)
@@ -159,8 +178,7 @@ def enqueue_subject_embeddings(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> BackgroundJobOut:
     verify_origin_allowed(request)
-    if db.get(Subject, subject_id) is None:
-        raise AppError(code="NOT_FOUND", message="Subject not found.", status_code=404)
+    coverage_analysis_service.assert_subject_coverage_access(db, subject_id=subject_id, user=actor)
     job, _created = job_queue_service.enqueue_job(
         db,
         job_type="embed_entities",

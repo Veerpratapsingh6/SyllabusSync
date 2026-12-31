@@ -13,6 +13,7 @@ from app.api.v1.router import api_router
 from app.config import get_settings
 from app.core.exceptions import AppError, error_envelope
 from app.core.logging import configure_logging, request_id_ctx
+from app.workers.embedded import start_embedded_worker, stop_embedded_worker
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         "Starting SyllabusSync API",
         extra={"extra_data": {"env": settings.app_env, "prefix": settings.api_v1_prefix}},
     )
+    start_embedded_worker()
     yield
+    stop_embedded_worker()
     logger.info("Shutting down SyllabusSync API")
 
 

@@ -22,11 +22,24 @@ from app.models.community import (
 )
 from app.models.coverage import CoverageEvidence
 from app.models.embedding import ContentEmbedding, EmbeddingProfile
+from app.models.learning_path import (
+    ResourceGenerationRun,
+    ResourceGenerationSubjectItem,
+    SubjectPlaylistCandidate,
+    TopicResourceRecommendation,
+    UserSelectedSubject,
+)
+from app.models.learning_practice import (
+    PracticeAttempt,
+    PracticeQuestion,
+    TopicStudyAid,
+)
 from app.models.ops import ApiCache, ApiQuotaUsage, BackgroundJob, LinkCheckLog
 from app.models.planner import (
     Bookmark,
     SavedPlaylistComparison,
     StudyPlan,
+    StudyPlanSubject,
     StudyPlanTask,
     UserProgress,
 )
@@ -79,12 +92,23 @@ __all__ = [
     "ContentEmbedding",
     # Coverage intelligence (1)
     "CoverageEvidence",
-    # Student plane (5)
+    # Student plane (6)
     "UserProgress",
     "StudyPlan",
+    "StudyPlanSubject",
     "StudyPlanTask",
     "Bookmark",
     "SavedPlaylistComparison",
+    # User-scoped learning paths & recommendations (5)
+    "UserSelectedSubject",
+    "ResourceGenerationRun",
+    "ResourceGenerationSubjectItem",
+    "SubjectPlaylistCandidate",
+    "TopicResourceRecommendation",
+    # Phase G smart learning & practice (3)
+    "TopicStudyAid",
+    "PracticeQuestion",
+    "PracticeAttempt",
     # Community & notifications (4)
     "ResourceReview",
     "ResourceReport",

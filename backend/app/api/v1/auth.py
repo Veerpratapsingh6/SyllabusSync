@@ -225,6 +225,7 @@ def email_resend_verification(
     user: User = Depends(get_current_user),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> MessageResponse:
+    verify_origin_allowed(request)
     check_auth_rate_limit(request, bucket="auth_resend_verify")
     sent = auth_service.resend_verification_email(db, user=user)
     if not sent:

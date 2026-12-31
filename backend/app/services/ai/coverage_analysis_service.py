@@ -24,9 +24,10 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.exceptions import AppError
-from app.models.academic import Subject, Subtopic, Topic, Unit
+from app.models.academic import Semester, Subject, Subtopic, SyllabusVersion, Topic, Unit
 from app.models.coverage import CoverageEvidence
 from app.models.embedding import ContentEmbedding
+from app.models.learning_path import TopicResourceRecommendation
 from app.models.planner import UserProgress
 from app.models.resource import Resource, ResourceTopic, ResourceTranscript
 from app.models.user import User
@@ -49,6 +50,61 @@ LLMAnalyzerFn = Callable[
     [str, str | None, str, list[dict[str, Any]]],
     tuple[CoverageLLMVerdict, str],
 ]
+
+
+def _assert_can_view_syllabus(sv: SyllabusVersion, user: User | None) -> None:
+    if sv.visibility == "public_official":
+        return
+    if user is None:
+        raise AppError(
+            code="UNAUTHORIZED",
+            message="Authentication required to view private syllabus coverage.",
+            status_code=401,
+        )
+    if user.role == "admin" or sv.owner_user_id == user.id:
+        return
+    raise AppError(
+        code="FORBIDDEN",
+        message="You do not have permission to access this syllabus coverage.",
+        status_code=403,
+    )
+
+
+def assert_subject_coverage_access(
+    db: Session, *, subject_id: uuid.UUID, user: User | None
+) -> Subject:
+    subject = db.get(Subject, subject_id)
+    if subject is None:
+        raise AppError(code="NOT_FOUND", message="Subject not found.", status_code=404)
+    sem = db.get(Semester, subject.semester_id)
+    sv = db.get(SyllabusVersion, sem.syllabus_version_id) if sem is not None else None
+    if sv is not None:
+        _assert_can_view_syllabus(sv, user)
+    return subject
+
+
+def assert_topic_coverage_access(
+    db: Session, *, topic_id: uuid.UUID, user: User | None
+) -> tuple[Topic, Unit]:
+    topic = db.get(Topic, topic_id)
+    if topic is None:
+        raise AppError(code="NOT_FOUND", message="Topic not found.", status_code=404)
+    unit = db.get(Unit, topic.unit_id)
+    if unit is None:
+        raise AppError(code="NOT_FOUND", message="Unit not found.", status_code=404)
+    assert_subject_coverage_access(db, subject_id=unit.subject_id, user=user)
+    return topic, unit
+
+
+def _get_best_transcript_for_pair(
+    db: Session, *, resource_id: uuid.UUID, video_resource_id: uuid.UUID | None
+) -> ResourceTranscript | None:
+    """Prefer a specific mapped video's compliant transcript, else fall back to parent resource."""
+    if video_resource_id is not None:
+        v_tx = transcript_service.get_best_transcript(db, resource_id=video_resource_id)
+        if v_tx is not None:
+            return v_tx
+    return transcript_service.get_best_transcript(db, resource_id=resource_id)
 
 
 def _clamp_decimal_0_1(val: float | Decimal | None) -> Decimal | None:
@@ -101,8 +157,16 @@ def _enforce_evidence_ladder(
     evidence_tier: str,
     proposed_status: str,
     reason_code: str,
+    is_complete_inspection: bool = True,
 ) -> tuple[str, str]:
-    """Guarantee verdict obeys the PostgreSQL Evidence Ladder CHECK constraints."""
+    """Guarantee verdict obeys the PostgreSQL Evidence Ladder CHECK constraints.
+
+    Strict `missing` rule:
+    - An `official_syllabus_toc` proves a topic belongs to the syllabus; it does NOT prove
+      a learning resource fails to teach it.
+    - AI `missing` requires complete, inspectable Tier-1 transcript evidence.
+    - Incomplete inspection (e.g. truncated chunk window) remains `unknown_not_verified`.
+    """
     if evidence_tier in {"tier3_title_metadata_only", "none_insufficient"}:
         return "unknown_not_verified", (
             "TITLE_ONLY_INSUFFICIENT"
@@ -113,8 +177,14 @@ def _enforce_evidence_ladder(
         if proposed_status in {"fully_covered", "missing"}:
             return "unknown_not_verified", "CHAPTER_TIER_CANNOT_CONFIRM"
         return proposed_status, reason_code
-    if evidence_tier == "official_syllabus_toc" and proposed_status == "fully_covered":
-        return "partially_covered", "TOC_CANNOT_CONFIRM_FULL"
+    if evidence_tier == "official_syllabus_toc":
+        if proposed_status == "fully_covered":
+            return "partially_covered", "TOC_CANNOT_CONFIRM_FULL"
+        if proposed_status == "missing":
+            return "unknown_not_verified", "TOC_CANNOT_CONFIRM_MISSING"
+        return proposed_status, reason_code
+    if proposed_status == "missing" and not is_complete_inspection:
+        return "unknown_not_verified", "INCOMPLETE_TRANSCRIPT_INSPECTION"
     return proposed_status, reason_code
 
 
@@ -196,8 +266,7 @@ def _retrieve_candidate_chunks(
 
     # Lexical fallback (never reported as semantic_similarity_score — stays None)
     scored = [
-        {**ch, "lexical_score": _lexical_overlap_score(topic_text, ch["text"])}
-        for ch in chunks
+        {**ch, "lexical_score": _lexical_overlap_score(topic_text, ch["text"])} for ch in chunks
     ]
     scored.sort(key=lambda c: c["lexical_score"], reverse=True)
     return scored[:top_k], None
@@ -281,9 +350,7 @@ def _persist_coverage_with_supersession(
     if existing is not None and not force and existing.evidence_hash == evidence_hash:
         return existing
 
-    had_human_review = (
-        existing is not None and existing.human_verification_status != "unverified"
-    )
+    had_human_review = existing is not None and existing.human_verification_status != "unverified"
     if existing is not None:
         # Must flip old row to is_current=False and flush before inserting new current row
         existing.is_current = False
@@ -340,7 +407,9 @@ def analyze_topic_resource(
         raise AppError(code="NOT_FOUND", message="Resource not found.", status_code=404)
 
     settings = get_settings()
-    transcript = transcript_service.get_best_transcript(db, resource_id=resource.id)
+    transcript = _get_best_transcript_for_pair(
+        db, resource_id=resource.id, video_resource_id=video_resource_id
+    )
     meta_toc = (resource.metadata_json or {}).get("toc_text")
     has_official_toc = bool(isinstance(meta_toc, str) and meta_toc.strip())
     evidence_tier = transcript_service.resolve_evidence_tier(
@@ -403,9 +472,7 @@ def analyze_topic_resource(
             db, topic=topic, subtopic=subtopic, transcript=transcript, resource=resource, top_k=3
         )
         best_chunk = candidates[0] if candidates else None
-        sim_ok = (
-            best_sim is not None and best_sim >= settings.coverage_min_similarity_partial
-        )
+        sim_ok = best_sim is not None and best_sim >= settings.coverage_min_similarity_partial
         lex_ok = bool(best_chunk and best_chunk.get("lexical_score", 0.0) >= 0.5)
         if best_chunk and (sim_ok or lex_ok):
             status = "partially_covered"
@@ -468,6 +535,7 @@ def analyze_topic_resource(
         return row
 
     # Tier 1 transcript OR Official TOC
+    total_chunks = 0
     if evidence_tier == "official_syllabus_toc" and (
         transcript is None or not transcript.segments_json
     ):
@@ -480,12 +548,23 @@ def analyze_topic_resource(
                 "text": toc_text[:3000],
             }
         ]
+        total_chunks = 1
         best_sim = None
         tx_sha = hashlib.sha256(toc_text.encode("utf-8")).hexdigest()
     else:
         candidates, best_sim = _retrieve_candidate_chunks(
             db, topic=topic, subtopic=subtopic, transcript=transcript, resource=resource, top_k=4
         )
+        if transcript is not None and transcript.segments_json:
+            total_chunks = len(
+                transcript_service.chunk_transcript_segments(list(transcript.segments_json))
+            )
+
+    is_complete_inspection = (
+        evidence_tier in {"tier1_transcript_verified", "tier1_transcript_unverified"}
+        and len(candidates) > 0
+        and len(candidates) >= total_chunks
+    )
 
     best_chunk = candidates[0] if candidates else None
     try:
@@ -505,6 +584,7 @@ def analyze_topic_resource(
             evidence_tier=evidence_tier,
             proposed_status=verdict.ai_coverage_status,
             reason_code=verdict.coverage_reason_code,
+            is_complete_inspection=is_complete_inspection,
         )
         confidence = _clamp_decimal_0_1(verdict.ai_confidence_score) or Decimal("0.000")
         explanation = verdict.explanation
@@ -583,10 +663,12 @@ def analyze_batch(
     subject_id: uuid.UUID | None = None,
     topic_ids: list[uuid.UUID] | None = None,
     resource_ids: list[uuid.UUID] | None = None,
+    preferred_language: str | None = None,
+    user: User | None = None,
     force: bool = False,
     llm_analyzer: LLMAnalyzerFn | None = None,
 ) -> dict[str, int]:
-    """Run evidence-based coverage analysis across linked (topic, resource) pairs."""
+    """Run evidence-based coverage analysis across ResourceTopic and Phase C recommendations."""
     target_topic_ids: list[uuid.UUID] = []
     if topic_ids:
         target_topic_ids = list(dict.fromkeys(topic_ids))
@@ -610,11 +692,19 @@ def analyze_batch(
             status_code=400,
         )
 
-    pairs: list[tuple[uuid.UUID, uuid.UUID]] = []
+    pairs: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]] = []
+    seen_pairs: set[tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]] = set()
+
+    def _add_pair(tid: uuid.UUID, rid: uuid.UUID, vid: uuid.UUID | None = None) -> None:
+        key = (tid, rid, vid)
+        if key not in seen_pairs:
+            seen_pairs.add(key)
+            pairs.append(key)
+
     for tid in target_topic_ids:
         if resource_ids:
             for rid in dict.fromkeys(resource_ids):
-                pairs.append((tid, rid))
+                _add_pair(tid, rid, None)
         else:
             linked_rids = list(
                 db.execute(
@@ -630,19 +720,55 @@ def analyze_batch(
                 .all()
             )
             for rid in linked_rids:
-                pairs.append((tid, rid))
+                _add_pair(tid, rid, None)
+
+            # Bridge Phase C user-scoped recommendations (primary + supplementary + video IDs).
+            if user is not None:
+                rec_stmt = select(
+                    TopicResourceRecommendation.resource_id,
+                    TopicResourceRecommendation.video_resource_id,
+                ).where(
+                    TopicResourceRecommendation.user_id == user.id,
+                    TopicResourceRecommendation.topic_id == tid,
+                    TopicResourceRecommendation.resource_id.is_not(None),
+                )
+                if preferred_language:
+                    rec_stmt = rec_stmt.where(
+                        TopicResourceRecommendation.preferred_language == preferred_language
+                    )
+                for rid, vid in db.execute(rec_stmt).all():
+                    if rid is not None:
+                        _add_pair(tid, rid, vid)
 
     analyzed = 0
-    for tid, rid in pairs:
+    for tid, rid, vid in pairs:
         analyze_topic_resource(
-            db, topic_id=tid, resource_id=rid, force=force, llm_analyzer=llm_analyzer
+            db,
+            topic_id=tid,
+            resource_id=rid,
+            video_resource_id=vid,
+            force=force,
+            llm_analyzer=llm_analyzer,
         )
         analyzed += 1
 
     return {"topics_scanned": len(target_topic_ids), "pairs_analyzed": analyzed}
 
 
-def _serialize_evidence(ev: CoverageEvidence, resource: Resource | None) -> dict[str, Any]:
+def _serialize_evidence(
+    ev: CoverageEvidence,
+    resource: Resource | None,
+    video_resource: Resource | None = None,
+    transcript: ResourceTranscript | None = None,
+) -> dict[str, Any]:
+    provenance_parts = [f"tier={ev.evidence_tier}", f"model={ev.analysis_model}"]
+    if transcript is not None:
+        provenance_parts.append(
+            f"transcript={transcript.source_type} ({transcript.verification_status})"
+        )
+    if ev.human_verification_status != "unverified":
+        provenance_parts.append(f"human={ev.human_verification_status}")
+
     return {
         "id": ev.id,
         "topic_id": ev.topic_id,
@@ -653,6 +779,12 @@ def _serialize_evidence(ev: CoverageEvidence, resource: Resource | None) -> dict
         "resource_url": resource.url if resource else None,
         "resource_cost_type": resource.cost_type if resource else None,
         "video_resource_id": ev.video_resource_id,
+        "video_title": video_resource.title if video_resource else None,
+        "video_url": video_resource.url if video_resource else None,
+        "transcript_source_type": transcript.source_type if transcript else None,
+        "transcript_verification_status": (transcript.verification_status if transcript else None),
+        "transcript_fetched_at": transcript.fetched_at if transcript else None,
+        "evidence_provenance": " • ".join(provenance_parts),
         "evidence_tier": ev.evidence_tier,
         "ai_coverage_status": ev.ai_coverage_status,
         "effective_coverage_status": ev.effective_coverage_status,
@@ -678,6 +810,14 @@ def _serialize_evidence(ev: CoverageEvidence, resource: Resource | None) -> dict
     }
 
 
+def _topic_has_contradiction(items: list[CoverageEvidence]) -> bool:
+    """True when inspectable evidence disagrees or a reviewer disputed any row."""
+    if any(ev.human_verification_status == "disputed" for ev in items):
+        return True
+    statuses = {ev.effective_coverage_status for ev in items}
+    return "missing" in statuses and bool(statuses & {"fully_covered", "partially_covered"})
+
+
 def _topic_effective_status(items: list[CoverageEvidence]) -> str:
     """Summarize current evidence rows for one topic without collapsing Unknown into Missing."""
     if not items:
@@ -695,9 +835,7 @@ def _topic_effective_status(items: list[CoverageEvidence]) -> str:
 def get_subject_coverage(
     db: Session, *, subject_id: uuid.UUID, user: User | None = None
 ) -> dict[str, Any]:
-    subject = db.get(Subject, subject_id)
-    if subject is None:
-        raise AppError(code="NOT_FOUND", message="Subject not found.", status_code=404)
+    subject = assert_subject_coverage_access(db, subject_id=subject_id, user=user)
 
     units = list(
         db.execute(
@@ -738,17 +876,43 @@ def get_subject_coverage(
         if topic_ids
         else []
     )
-    res_ids = {ev.resource_id for ev in evidence_rows}
+    res_ids = {ev.resource_id for ev in evidence_rows} | {
+        ev.video_resource_id for ev in evidence_rows if ev.video_resource_id is not None
+    }
     resources_by_id = (
         {
             r.id: r
-            for r in db.execute(select(Resource).where(Resource.id.in_(res_ids)))
-            .scalars()
-            .all()
+            for r in db.execute(select(Resource).where(Resource.id.in_(res_ids))).scalars().all()
         }
         if res_ids
         else {}
     )
+    tx_by_res: dict[uuid.UUID, ResourceTranscript | None] = {}
+    for rid in res_ids:
+        tx_by_res[rid] = transcript_service.get_best_transcript(db, resource_id=rid)
+
+    # Read-only Phase C discovery status per topic (strictly separate from AI coverage!)
+    discovery_by_topic: dict[uuid.UUID, str] = {}
+    if user is not None and topic_ids:
+        rec_rows = db.execute(
+            select(
+                TopicResourceRecommendation.topic_id,
+                TopicResourceRecommendation.discovery_status,
+            ).where(
+                TopicResourceRecommendation.user_id == user.id,
+                TopicResourceRecommendation.topic_id.in_(topic_ids),
+            )
+        ).all()
+        rank = {
+            "verified": 0,
+            "candidate_found_unverified": 1,
+            "no_reliable_resource_found": 2,
+            "not_searched": 3,
+        }
+        for tid, dstatus in rec_rows:
+            prev = discovery_by_topic.get(tid)
+            if prev is None or rank.get(dstatus, 9) < rank.get(prev, 9):
+                discovery_by_topic[tid] = dstatus
 
     progress_by_topic: dict[uuid.UUID, UserProgress] = {}
     student_progress_counts: dict[str, int] | None = None
@@ -835,11 +999,25 @@ def get_subject_coverage(
                     "topic_title": t.title,
                     "display_order": t.display_order,
                     "effective_status": eff,
+                    "discovery_status": discovery_by_topic.get(t.id),
+                    "has_contradictory_evidence": _topic_has_contradiction(evs),
                     "ai_status_counts": t_ai,
                     "human_status_counts": t_hum,
                     "evidence_tier_counts": t_tier,
                     "evidence_items": [
-                        _serialize_evidence(ev, resources_by_id.get(ev.resource_id))
+                        _serialize_evidence(
+                            ev,
+                            resources_by_id.get(ev.resource_id),
+                            resources_by_id.get(ev.video_resource_id)
+                            if ev.video_resource_id
+                            else None,
+                            (
+                                tx_by_res.get(ev.video_resource_id)
+                                if ev.video_resource_id
+                                and tx_by_res.get(ev.video_resource_id) is not None
+                                else tx_by_res.get(ev.resource_id)
+                            ),
+                        )
                         for ev in evs
                     ],
                     "student_progress": prog_out,
@@ -854,11 +1032,25 @@ def get_subject_coverage(
             }
         )
 
+    total_topics = len(topics)
+    unknown_cnt = ai_counts["unknown_not_verified"]
+    evaluated_topics_count = max(0, total_topics - unknown_cnt)
+    unknown_share_percent = (
+        round((unknown_cnt / total_topics) * 100.0, 1) if total_topics > 0 else 0.0
+    )
+    suppress_coverage_percentage = total_topics > 0 and unknown_share_percent >= 50.0
+
     notices: list[str] = []
-    if ai_counts["unknown_not_verified"] > 0:
+    if unknown_cnt > 0:
         notices.append(
             "Unknown / Not Verified topics lack sufficient inspectable evidence and are never "
             "counted as Missing."
+        )
+    if suppress_coverage_percentage:
+        notices.append(
+            f"{unknown_cnt} of {total_topics} topics ({unknown_share_percent}%) remain "
+            "Unknown / Not Verified. Coverage percentages are withheld from headlines so "
+            "unverified topics are never misrepresented."
         )
     if not get_settings().gemini_api_key:
         notices.append(
@@ -870,7 +1062,10 @@ def get_subject_coverage(
         "subject_id": subject.id,
         "subject_code": subject.code,
         "subject_title": subject.title,
-        "total_topics": len(topics),
+        "total_topics": total_topics,
+        "evaluated_topics_count": evaluated_topics_count,
+        "unknown_share_percent": unknown_share_percent,
+        "suppress_coverage_percentage": suppress_coverage_percentage,
         "ai_coverage_counts": ai_counts,
         "human_verification_counts": human_counts,
         "evidence_tier_counts": tier_counts,
@@ -887,12 +1082,7 @@ def get_topic_coverage(
     include_history: bool = False,
     user: User | None = None,
 ) -> dict[str, Any]:
-    topic = db.get(Topic, topic_id)
-    if topic is None:
-        raise AppError(code="NOT_FOUND", message="Topic not found.", status_code=404)
-    unit = db.get(Unit, topic.unit_id)
-    if unit is None:
-        raise AppError(code="NOT_FOUND", message="Unit not found.", status_code=404)
+    topic, unit = assert_topic_coverage_access(db, topic_id=topic_id, user=user)
 
     current_rows = list(
         db.execute(
@@ -922,17 +1112,22 @@ def get_topic_coverage(
         if include_history
         else []
     )
-    res_ids = {ev.resource_id for ev in [*current_rows, *history_rows]}
+    res_ids = {ev.resource_id for ev in [*current_rows, *history_rows]} | {
+        ev.video_resource_id
+        for ev in [*current_rows, *history_rows]
+        if ev.video_resource_id is not None
+    }
     resources_by_id = (
         {
             r.id: r
-            for r in db.execute(select(Resource).where(Resource.id.in_(res_ids)))
-            .scalars()
-            .all()
+            for r in db.execute(select(Resource).where(Resource.id.in_(res_ids))).scalars().all()
         }
         if res_ids
         else {}
     )
+    tx_by_res = {
+        rid: transcript_service.get_best_transcript(db, resource_id=rid) for rid in res_ids
+    }
 
     prog_out = None
     if user is not None:
@@ -955,18 +1150,86 @@ def get_topic_coverage(
             else {"status": "not_started", "completion_percent": 0}
         )
 
+    def _ser(ev: CoverageEvidence) -> dict[str, Any]:
+        return _serialize_evidence(
+            ev,
+            resources_by_id.get(ev.resource_id),
+            resources_by_id.get(ev.video_resource_id) if ev.video_resource_id else None,
+            (
+                tx_by_res.get(ev.video_resource_id)
+                if ev.video_resource_id and tx_by_res.get(ev.video_resource_id) is not None
+                else tx_by_res.get(ev.resource_id)
+            ),
+        )
+
     return {
         "topic_id": topic.id,
         "topic_title": topic.title,
         "subject_id": unit.subject_id,
-        "current_evidence": [
-            _serialize_evidence(ev, resources_by_id.get(ev.resource_id)) for ev in current_rows
-        ],
-        "history_evidence": [
-            _serialize_evidence(ev, resources_by_id.get(ev.resource_id)) for ev in history_rows
-        ],
+        "current_evidence": [_ser(ev) for ev in current_rows],
+        "history_evidence": [_ser(ev) for ev in history_rows],
         "student_progress": prog_out,
     }
+
+
+def get_evidence_history(
+    db: Session, *, evidence_id: uuid.UUID, user: User | None = None
+) -> list[dict[str, Any]]:
+    """Return the immutable supersession chain containing the given evidence record."""
+    ev = db.get(CoverageEvidence, evidence_id)
+    if ev is None:
+        raise AppError(code="NOT_FOUND", message="Coverage evidence not found.", status_code=404)
+    assert_topic_coverage_access(db, topic_id=ev.topic_id, user=user)
+
+    sub_clause = (
+        CoverageEvidence.subtopic_id == ev.subtopic_id
+        if ev.subtopic_id is not None
+        else CoverageEvidence.subtopic_id.is_(None)
+    )
+    vid_clause = (
+        CoverageEvidence.video_resource_id == ev.video_resource_id
+        if ev.video_resource_id is not None
+        else CoverageEvidence.video_resource_id.is_(None)
+    )
+    chain = list(
+        db.execute(
+            select(CoverageEvidence)
+            .where(
+                CoverageEvidence.topic_id == ev.topic_id,
+                sub_clause,
+                CoverageEvidence.resource_id == ev.resource_id,
+                vid_clause,
+            )
+            .order_by(desc(CoverageEvidence.created_at))
+        )
+        .scalars()
+        .all()
+    )
+    res_ids = {r.resource_id for r in chain} | {
+        r.video_resource_id for r in chain if r.video_resource_id is not None
+    }
+    res_map = (
+        {
+            r.id: r
+            for r in db.execute(select(Resource).where(Resource.id.in_(res_ids))).scalars().all()
+        }
+        if res_ids
+        else {}
+    )
+    tx_map = {rid: transcript_service.get_best_transcript(db, resource_id=rid) for rid in res_ids}
+    return [
+        _serialize_evidence(
+            r,
+            res_map.get(r.resource_id),
+            res_map.get(r.video_resource_id) if r.video_resource_id else None,
+            (
+                tx_map.get(r.video_resource_id)
+                if r.video_resource_id and tx_map.get(r.video_resource_id) is not None
+                else tx_map.get(r.resource_id)
+            ),
+        )
+        for r in chain
+    ]
 
 
 def verify_coverage_evidence(
@@ -984,6 +1247,7 @@ def verify_coverage_evidence(
     ev = db.get(CoverageEvidence, evidence_id)
     if ev is None:
         raise AppError(code="NOT_FOUND", message="Coverage evidence not found.", status_code=404)
+    assert_topic_coverage_access(db, topic_id=ev.topic_id, user=actor)
 
     before_snapshot = {
         "human_verification_status": ev.human_verification_status,

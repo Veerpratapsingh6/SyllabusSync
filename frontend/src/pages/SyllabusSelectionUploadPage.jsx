@@ -83,8 +83,8 @@ export function SyllabusSelectionUploadPage() {
         );
         await syllabusApi.completeUpload(init.upload_id);
       } else {
-        // Local dev fallback when R2 credentials are not yet configured
-        const res = await syllabusApi.directUpload(selectedFile, setProgress);
+        // Local dev fallback when R2 credentials are not yet configured: reuse initiated row
+        const res = await syllabusApi.directUpload(selectedFile, setProgress, init.upload_id);
         targetUploadId = res.upload_id;
       }
 
@@ -116,22 +116,17 @@ export function SyllabusSelectionUploadPage() {
       <div className="mx-auto max-w-5xl space-y-6 px-4 py-10 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-electric-soft">
-              AI Syllabus Analyser
+            <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#666666]">
+              Syllabus Upload
             </p>
-            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-ivory sm:text-3xl">
-              Syllabus Selection &amp; PDF Upload
+            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
+              Upload Your Syllabus
             </h1>
-            <p className="mt-1 text-sm text-muted">
-              Select a published university syllabus or upload your own PDF (digital or scanned
-              English/Hindi, up to 15 MB / 50 pages).
+            <p className="mt-1 text-sm text-[#666666]">
+              Upload a digital or scanned PDF (English / Hindi, up to 15 MB and 50 pages) to
+              extract subjects, units, and topics automatically.
             </p>
           </div>
-          <Link to="/universities">
-            <Button variant="outline" size="sm">
-              Browse Universities
-            </Button>
-          </Link>
         </div>
 
         <Alert variant="info">
@@ -153,14 +148,14 @@ export function SyllabusSelectionUploadPage() {
             }}
             className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-all ${
               dragging
-                ? 'border-electric bg-electric/15 shadow-glow-violet'
-                : 'border-line-strong bg-surface/80 hover:border-electric/50'
+                ? 'border-black bg-[#F5F5F5]'
+                : 'border-line-strong bg-[#F7F7F7] hover:border-[#999999]'
             }`}
           >
-            <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-electric/35 bg-electric/15 text-electric-soft">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-[#F5F5F5] text-[#444444]">
               <UploadCloud className="h-7 w-7" aria-hidden="true" />
             </span>
-            <p className="mt-4 text-sm font-semibold text-ivory">
+            <p className="mt-4 text-sm font-semibold text-[#111111]">
               {selectedFile ? selectedFile.name : 'Drag & drop your syllabus PDF here'}
             </p>
             <p className="mt-1 text-xs text-muted">
@@ -192,11 +187,11 @@ export function SyllabusSelectionUploadPage() {
             <div className="mt-5 space-y-1.5">
               <div className="flex justify-between text-xs text-muted">
                 <span>Uploading securely...</span>
-                <span className="font-semibold text-lime">{progress}%</span>
+                <span className="font-semibold text-[#111111]">{progress}%</span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
                 <div
-                  className="h-full rounded-full bg-lime transition-all"
+                  className="h-full rounded-full bg-black transition-all"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -211,8 +206,10 @@ export function SyllabusSelectionUploadPage() {
         </Card>
 
         <Card className="overflow-hidden p-0">
-          <div className="border-b border-line px-5 py-4">
-            <h2 className="font-display text-base font-bold text-ivory">Your Uploaded Syllabi</h2>
+          <div className="border-b border-[#E5E5E5] px-5 py-4">
+            <h2 className="font-display text-base font-bold text-[#111111]">
+              Your Uploaded Syllabus
+            </h2>
           </div>
           {loading ? (
             <div className="space-y-3 p-5">
@@ -228,10 +225,10 @@ export function SyllabusSelectionUploadPage() {
               {uploads.map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-surface/70"
+                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-[#F7F7F7]"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-ivory">
+                    <p className="truncate text-sm font-semibold text-[#111111]">
                       {item.original_filename}
                     </p>
                     <p className="mt-0.5 text-xs text-muted">
@@ -245,9 +242,15 @@ export function SyllabusSelectionUploadPage() {
                     <Badge variant={statusVariant(item.status)}>
                       {item.status.replace('_', ' ')}
                     </Badge>
-                    <Link to={`/syllabi/analysis/${item.id}`}>
-                      <Button variant="outline" size="sm">
-                        Open
+                    <Link
+                      to={
+                        item.status === 'confirmed'
+                          ? `/syllabi/analysis/${item.id}#subject-selection`
+                          : `/syllabi/analysis/${item.id}`
+                      }
+                    >
+                      <Button variant={item.status === 'confirmed' ? 'lime' : 'outline'} size="sm">
+                        {item.status === 'confirmed' ? 'Select Subjects' : 'Open'}
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
                     </Link>
@@ -258,7 +261,7 @@ export function SyllabusSelectionUploadPage() {
                         aria-label={`Delete ${item.original_filename}`}
                         onClick={() => setDeleteTarget(item)}
                       >
-                        <Trash2 className="h-4 w-4 text-muted hover:text-rose-300" />
+                        <Trash2 className="h-4 w-4 text-muted hover:text-[#111111]" />
                       </Button>
                     )}
                   </div>
@@ -273,7 +276,7 @@ export function SyllabusSelectionUploadPage() {
           onClose={() => setDeleteTarget(null)}
           onConfirm={handleConfirmDelete}
           title="Delete Draft Upload"
-          description={`Remove "${deleteTarget?.original_filename}" and its extraction history? Confirmed syllabi cannot be deleted.`}
+          description={`Remove "${deleteTarget?.original_filename}" and its extraction history? Confirmed syllabus versions cannot be deleted.`}
           confirmLabel="Delete Draft"
         />
       </div>

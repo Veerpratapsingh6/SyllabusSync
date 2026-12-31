@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf
 
 from app.config import get_settings
 from app.core.exceptions import AppError
@@ -102,7 +102,7 @@ def verify_pdf_file(file_path: Path) -> VerifiedPdfMetadata:
             )
 
     try:
-        doc = fitz.open(str(file_path))
+        doc = pymupdf.open(str(file_path))
     except Exception as exc:
         raise AppError(
             code="CORRUPTED_PDF",

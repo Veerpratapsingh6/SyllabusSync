@@ -39,7 +39,7 @@ export function ResetPasswordPage() {
     <PublicLayout>
       <div className="mx-auto max-w-md px-4 py-16">
         <Card className="border-line-strong p-7 sm:p-8">
-          <h1 className="font-display text-xl font-bold text-ivory">Choose a new password</h1>
+          <h1 className="font-display text-xl font-bold text-[#111111]">Choose a new password</h1>
           <p className="mt-1.5 text-sm text-muted">
             Your active sessions will be signed out once your password is reset.
           </p>
@@ -51,7 +51,7 @@ export function ResetPasswordPage() {
           {message && (
             <Alert variant="success" className="mt-4">
               {message}{' '}
-              <Link to="/login" className="font-semibold text-lime underline">
+              <Link to="/login" className="font-semibold text-[#111111] underline">
                 Sign in now
               </Link>
             </Alert>

@@ -2,12 +2,12 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
 from app.database import get_db
-from app.dependencies import get_optional_current_user
+from app.dependencies import get_current_user, get_optional_current_user, verify_origin_allowed
 from app.models.academic import University
 from app.models.user import User
 from app.schemas.academic import (
@@ -15,6 +15,8 @@ from app.schemas.academic import (
     DepartmentOut,
     PaginatedResponse,
     ProgrammeOut,
+    SelectedSubjectsResponse,
+    SelectedSubjectsUpdateRequest,
     SemesterOut,
     SubjectDetailOut,
     SubjectOut,
@@ -24,7 +26,7 @@ from app.schemas.academic import (
     UnitDetailOut,
     UniversityOut,
 )
-from app.services import academic_service
+from app.services import academic_service, subject_selection_service
 
 router = APIRouter(tags=["academic"])
 
@@ -124,6 +126,41 @@ def get_syllabus_version(
 ) -> SyllabusVersionTreeOut:
     tree = academic_service.get_syllabus_version_tree(db, version_id=version_id, user=user)
     return SyllabusVersionTreeOut(**tree)
+
+
+@router.get(
+    "/syllabus-versions/{version_id}/selected-subjects",
+    response_model=SelectedSubjectsResponse,
+)
+def get_selected_subjects(
+    version_id: uuid.UUID,
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> SelectedSubjectsResponse:
+    data = subject_selection_service.get_selected_subjects(db, user=user, version_id=version_id)
+    return SelectedSubjectsResponse(**data)
+
+
+@router.put(
+    "/syllabus-versions/{version_id}/selected-subjects",
+    response_model=SelectedSubjectsResponse,
+)
+def update_selected_subjects(
+    version_id: uuid.UUID,
+    payload: SelectedSubjectsUpdateRequest,
+    request: Request,
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> SelectedSubjectsResponse:
+    verify_origin_allowed(request)
+    data = subject_selection_service.replace_selected_subjects(
+        db,
+        user=user,
+        version_id=version_id,
+        subject_ids=payload.subject_ids,
+        preferred_language=payload.preferred_language,
+    )
+    return SelectedSubjectsResponse(**data)
 
 
 @router.get("/syllabus-versions/{version_id}/semesters", response_model=list[SemesterOut])

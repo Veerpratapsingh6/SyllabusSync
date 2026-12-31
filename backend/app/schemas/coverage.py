@@ -88,9 +88,9 @@ class EmbeddingProfileOut(BaseModel):
 class EmbeddingSearchRequest(BaseModel):
     query: str = Field(min_length=2, max_length=400)
     task_type: Literal["RETRIEVAL_DOCUMENT", "SEMANTIC_SIMILARITY"] = "SEMANTIC_SIMILARITY"
-    entity_types: list[
-        Literal["topic", "subtopic", "resource_metadata", "transcript_chunk"]
-    ] | None = None
+    entity_types: (
+        list[Literal["topic", "subtopic", "resource_metadata", "transcript_chunk"]] | None
+    ) = None
     limit: int = Field(default=10, ge=1, le=30)
 
 
@@ -120,6 +120,12 @@ class CoverageEvidenceOut(BaseModel):
     resource_url: str | None = None
     resource_cost_type: str | None = None
     video_resource_id: uuid.UUID | None
+    video_title: str | None = None
+    video_url: str | None = None
+    transcript_source_type: str | None = None
+    transcript_verification_status: str | None = None
+    transcript_fetched_at: datetime | None = None
+    evidence_provenance: str | None = None
     evidence_tier: str
     ai_coverage_status: str
     effective_coverage_status: str
@@ -148,6 +154,7 @@ class CoverageAnalyzeRequest(BaseModel):
     subject_id: uuid.UUID | None = None
     topic_ids: list[uuid.UUID] | None = Field(default=None, max_length=100)
     resource_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
+    preferred_language: Literal["en", "hi", "both"] | None = None
     force: bool = False
 
 
@@ -173,6 +180,8 @@ class TopicCoverageSummary(BaseModel):
     topic_title: str
     display_order: int
     effective_status: str
+    discovery_status: str | None = None
+    has_contradictory_evidence: bool = False
     ai_status_counts: dict[str, int]
     human_status_counts: dict[str, int]
     evidence_tier_counts: dict[str, int]
@@ -192,6 +201,9 @@ class SubjectCoverageResponse(BaseModel):
     subject_code: str
     subject_title: str
     total_topics: int
+    evaluated_topics_count: int = 0
+    unknown_share_percent: float = 0.0
+    suppress_coverage_percentage: bool = False
     ai_coverage_counts: dict[str, int]
     human_verification_counts: dict[str, int]
     evidence_tier_counts: dict[str, int]

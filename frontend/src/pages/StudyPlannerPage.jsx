@@ -27,6 +27,16 @@ function plusDaysIso(days) {
   return d.toISOString().slice(0, 10);
 }
 
+const WEEKDAYS = [
+  { d: 0, label: 'Mon' },
+  { d: 1, label: 'Tue' },
+  { d: 2, label: 'Wed' },
+  { d: 3, label: 'Thu' },
+  { d: 4, label: 'Fri' },
+  { d: 5, label: 'Sat' },
+  { d: 6, label: 'Sun' },
+];
+
 export function StudyPlannerPage() {
   const toast = useToast();
   const navigate = useNavigate();
@@ -39,16 +49,21 @@ export function StudyPlannerPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [syllabusVersions, setSyllabusVersions] = useState([]);
   const [subjects, setSubjects] = useState([]);
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState([]);
   const [form, setForm] = useState({
     title: '',
     syllabus_version_id: '',
     subject_id: '',
+    hours_mode: 'daily',
     daily_study_hours: '2.5',
+    weekly_study_hours: '14',
+    study_days_of_week: [0, 1, 2, 3, 4, 5, 6],
     start_date: todayIso(),
     target_completion_date: plusDaysIso(28),
     preferred_language: 'en',
     difficulty_preference: 'balanced',
     include_revision_and_buffer: true,
+    exclude_completed_topics: true,
     use_ai_tips: true,
   });
   const [generating, setGenerating] = useState(false);
@@ -95,7 +110,10 @@ export function StudyPlannerPage() {
             // Skip inaccessible
           }
         }
-        if (active) setSubjects(allSubjs);
+        if (active) {
+          setSubjects(allSubjs);
+          setSelectedSubjectIds(allSubjs.map((s) => s.id));
+        }
       })
       .catch(() => {
         if (active) setSubjects([]);
@@ -104,6 +122,23 @@ export function StudyPlannerPage() {
       active = false;
     };
   }, [form.syllabus_version_id]);
+
+  function toggleStudyDay(dayIdx) {
+    setForm((prev) => {
+      const has = prev.study_days_of_week.includes(dayIdx);
+      if (has && prev.study_days_of_week.length === 1) return prev;
+      const next = has
+        ? prev.study_days_of_week.filter((d) => d !== dayIdx)
+        : [...prev.study_days_of_week, dayIdx].sort((a, b) => a - b);
+      return { ...prev, study_days_of_week: next };
+    });
+  }
+
+  function toggleSubjectId(sid) {
+    setSelectedSubjectIds((prev) =>
+      prev.includes(sid) ? prev.filter((id) => id !== sid) : [...prev, sid]
+    );
+  }
 
   async function handleGenerate(e) {
     e.preventDefault();
@@ -116,13 +151,19 @@ export function StudyPlannerPage() {
       const created = await plannerApi.generatePlan({
         title: form.title.trim(),
         syllabus_version_id: form.syllabus_version_id,
-        subject_id: form.subject_id || null,
+        subject_id: selectedSubjectIds.length === 1 ? selectedSubjectIds[0] : null,
+        subject_ids: selectedSubjectIds.length > 0 ? selectedSubjectIds : null,
+        hours_mode: form.hours_mode,
         daily_study_hours: Number(form.daily_study_hours),
+        weekly_study_hours:
+          form.hours_mode === 'weekly' ? Number(form.weekly_study_hours) : null,
+        study_days_of_week: form.study_days_of_week,
         start_date: form.start_date,
         target_completion_date: form.target_completion_date,
         preferred_language: form.preferred_language,
         difficulty_preference: form.difficulty_preference,
         include_revision_and_buffer: form.include_revision_and_buffer,
+        exclude_completed_topics: form.exclude_completed_topics,
         use_ai_tips: form.use_ai_tips,
       });
       toast.success('Personalised study plan created!');
@@ -156,11 +197,11 @@ export function StudyPlannerPage() {
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-10 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-electric-soft">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#444444]">
               Scheduling &amp; Pacing
             </p>
-            <h1 className="mt-1 flex items-center gap-2.5 font-display text-2xl font-bold tracking-tight text-ivory sm:text-3xl">
-              <CalendarDays className="h-6 w-6 shrink-0 text-lime" aria-hidden="true" />
+            <h1 className="mt-1 flex items-center gap-2.5 font-display text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
+              <CalendarDays className="h-6 w-6 shrink-0 text-[#111111]" aria-hidden="true" />
               Personalised Study Planner
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-muted">
@@ -176,9 +217,9 @@ export function StudyPlannerPage() {
 
         {/* Plan Generator Form */}
         {showCreate && (
-          <Card className="border-electric/35">
-            <h2 className="flex items-center gap-2 font-display text-base font-bold text-ivory">
-              <Sparkles className="h-4 w-4 text-electric-soft" aria-hidden="true" />
+          <Card className="border-line">
+            <h2 className="flex items-center gap-2 font-display text-base font-bold text-[#111111]">
+              <Sparkles className="h-4 w-4 text-[#444444]" aria-hidden="true" />
               Generate Syllabus-Backed Study Plan
             </h2>
             <form onSubmit={handleGenerate} className="mt-5 space-y-4">
@@ -211,30 +252,39 @@ export function StudyPlannerPage() {
 
               <div className="grid gap-4 sm:grid-cols-3">
                 <Select
-                  id="sp-subject"
-                  label="Subject Scope (optional)"
-                  value={form.subject_id}
-                  onChange={(e) => setForm({ ...form, subject_id: e.target.value })}
-                  disabled={!form.syllabus_version_id}
+                  id="sp-mode"
+                  label="Study Target Mode"
+                  value={form.hours_mode}
+                  onChange={(e) => setForm({ ...form, hours_mode: e.target.value })}
                 >
-                  <option value="">All subjects in syllabus</option>
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.code} — {s.title}
-                    </option>
-                  ))}
+                  <option value="daily">Daily hours target</option>
+                  <option value="weekly">Weekly hours target</option>
                 </Select>
-                <Input
-                  id="sp-hours"
-                  label="Daily Study Hours"
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="16"
-                  required
-                  value={form.daily_study_hours}
-                  onChange={(e) => setForm({ ...form, daily_study_hours: e.target.value })}
-                />
+                {form.hours_mode === 'weekly' ? (
+                  <Input
+                    id="sp-weekly-hours"
+                    label="Weekly Study Hours"
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    max="112"
+                    required
+                    value={form.weekly_study_hours}
+                    onChange={(e) => setForm({ ...form, weekly_study_hours: e.target.value })}
+                  />
+                ) : (
+                  <Input
+                    id="sp-hours"
+                    label="Daily Study Hours"
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    max="16"
+                    required
+                    value={form.daily_study_hours}
+                    onChange={(e) => setForm({ ...form, daily_study_hours: e.target.value })}
+                  />
+                )}
                 <Select
                   id="sp-lang"
                   label="Resource Language"
@@ -246,6 +296,76 @@ export function StudyPlannerPage() {
                   <option value="both">Both (English + Hindi)</option>
                 </Select>
               </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#555555]">Preferred Study Days</p>
+                <div className="flex flex-wrap gap-2">
+                  {WEEKDAYS.map((wd) => {
+                    const active = form.study_days_of_week.includes(wd.d);
+                    return (
+                      <button
+                        key={wd.d}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleStudyDay(wd.d)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-black bg-[#EFEFEF] text-[#111111]'
+                            : 'border-line-strong bg-surface text-muted hover:text-[#111111]'
+                        }`}
+                      >
+                        {wd.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {subjects.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#555555]">
+                      Subjects to Include ({selectedSubjectIds.length}/{subjects.length})
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubjectIds(subjects.map((s) => s.id))}
+                        className="text-[#444444] hover:underline"
+                      >
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubjectIds([])}
+                        className="text-muted hover:underline"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {subjects.map((s) => {
+                      const checked = selectedSubjectIds.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          aria-pressed={checked}
+                          onClick={() => toggleSubjectId(s.id)}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            checked
+                              ? 'border-black/50 bg-[#F5F5F5] text-[#111111]'
+                              : 'border-line-strong bg-surface text-muted hover:text-[#111111]'
+                          }`}
+                        >
+                          {s.code}: {s.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="grid gap-4 sm:grid-cols-3">
                 <Input
@@ -276,7 +396,7 @@ export function StudyPlannerPage() {
                 </Select>
               </div>
 
-              <div className="flex flex-wrap gap-6 pt-1 text-sm text-ivory-dim">
+              <div className="flex flex-wrap gap-6 pt-1 text-sm text-[#555555]">
                 <label className="inline-flex cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
@@ -284,16 +404,27 @@ export function StudyPlannerPage() {
                     onChange={(e) =>
                       setForm({ ...form, include_revision_and_buffer: e.target.checked })
                     }
-                    className="h-4 w-4 rounded border-line-strong bg-surface accent-[#9673FF]"
+                    className="h-4 w-4 rounded border-line-strong bg-surface accent-black"
                   />
                   Include spaced revision &amp; buffer slots
                 </label>
                 <label className="inline-flex cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
+                    checked={form.exclude_completed_topics}
+                    onChange={(e) =>
+                      setForm({ ...form, exclude_completed_topics: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded border-line-strong bg-surface accent-black"
+                  />
+                  Skip already-completed topics
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2.5">
+                  <input
+                    type="checkbox"
                     checked={form.use_ai_tips}
                     onChange={(e) => setForm({ ...form, use_ai_tips: e.target.checked })}
-                    className="h-4 w-4 rounded border-line-strong bg-surface accent-[#9673FF]"
+                    className="h-4 w-4 rounded border-line-strong bg-surface accent-black"
                   />
                   Request optional Gemini pacing advice
                 </label>
@@ -320,8 +451,8 @@ export function StudyPlannerPage() {
               onClick={() => setStatusFilter(st)}
               className={`rounded-full border px-3.5 py-1 text-xs font-medium capitalize transition-colors ${
                 statusFilter === st
-                  ? 'border-electric bg-electric/20 text-ivory'
-                  : 'border-line-strong bg-surface text-muted hover:text-ivory'
+                  ? 'border-black bg-[#EFEFEF] text-[#111111]'
+                  : 'border-line-strong bg-surface text-muted hover:text-[#111111]'
               }`}
             >
               {st}
@@ -371,28 +502,45 @@ export function StudyPlannerPage() {
                         {edits > 0 ? `Student Adjusted (${edits})` : 'AI Suggested'}
                       </Badge>
                     </div>
-                    <h2 className="mt-3 text-base font-semibold text-ivory">{pl.title}</h2>
+                    <h2 className="mt-3 text-base font-semibold text-[#111111]">{pl.title}</h2>
                     <p className="mt-1 text-xs text-muted">
                       {pl.start_date} → {pl.target_completion_date} • {pl.daily_study_hours}h/day •{' '}
                       <span className="capitalize">{pl.difficulty_preference}</span>
                     </p>
 
-                    <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-surface">
+                    <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
                       <div
-                        className="h-full rounded-full bg-lime transition-all"
+                        className="h-full rounded-full bg-black transition-all"
                         style={{ width: `${pl.completion_percent}%` }}
                       />
                     </div>
                     <p className="mt-1.5 text-xs text-muted">
-                      <span className="font-semibold text-lime">{pl.completion_percent}%</span> •{' '}
+                      <span className="font-semibold text-[#111111]">{pl.completion_percent}%</span> •{' '}
                       {pl.completed_tasks}/{pl.total_tasks} tasks complete
+                      {pl.remaining_estimated_minutes > 0
+                        ? ` • ${Math.round(pl.remaining_estimated_minutes / 60 * 10) / 10}h remaining`
+                        : ''}
+                      {pl.overdue_tasks > 0 ? (
+                        <span className="ml-2 font-semibold text-[#111111]">
+                          • {pl.overdue_tasks} overdue
+                        </span>
+                      ) : null}
                     </p>
+                    {pl.subject_codes?.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {pl.subject_codes.map((code) => (
+                          <Badge key={code} variant="neutral">
+                            {code}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between border-t border-line pt-3.5">
                     <Link
                       to={`/planner/${pl.id}`}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-electric-soft hover:text-ivory hover:underline"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#444444] hover:text-[#111111] hover:underline"
                     >
                       Open Schedule
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -400,7 +548,7 @@ export function StudyPlannerPage() {
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(pl)}
-                      className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-rose-300"
+                      className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-[#111111]"
                       aria-label={`Delete ${pl.title}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

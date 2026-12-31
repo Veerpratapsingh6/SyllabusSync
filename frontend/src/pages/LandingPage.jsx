@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertTriangle,
   ArrowRight,
   BookMarked,
-  CheckCircle2,
   FileSearch,
-  GitCompare,
   Globe2,
-  HelpCircle,
   Layers,
   ShieldCheck,
   Sparkles,
-  XCircle,
 } from 'lucide-react';
 import { apiClient } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -26,61 +21,55 @@ const FEATURES = [
     icon: FileSearch,
     title: 'Evidence-Based Coverage',
     description:
-      'Every topic is checked against actual transcripts, chapters, and verified syllabi — never blindly trusted from video titles.',
-    accent: 'violet',
+      'Every topic is evaluated against inspectable transcripts and syllabus content — never guessed from video titles.',
   },
   {
     icon: Layers,
-    title: 'Multi-University Architecture',
+    title: 'Subject-Wise Learning Paths',
     description:
-      'Supports multiple universities, programmes, regulations, and syllabus versions, plus custom PDF uploads for unlisted colleges.',
-    accent: 'lime',
+      'Select your subjects once and get matched primary playlists, supplementary videos, and topic-level mappings.',
   },
   {
     icon: Globe2,
-    title: 'Hindi & English Support',
+    title: 'English & Hindi Support',
     description:
-      'Discover lectures, playlists, notes, and textbooks tailored to your exact syllabus in English or Hindi.',
-    accent: 'ivory',
+      'Discover lectures, explanations, and practice questions aligned with your preferred language.',
   },
   {
     icon: BookMarked,
     title: 'Legitimate Textbooks Only',
     description:
-      'Identifies textbooks explicitly named in your syllabus with official purchase, preview, and library links.',
-    accent: 'violet',
+      'Find syllabus-relevant standard textbooks with official preview and open catalog links.',
   },
   {
     icon: ShieldCheck,
     title: 'Three Independent States',
     description:
-      'AI coverage estimates, human verification status, and your personal study progress are stored and shown separately.',
-    accent: 'lime',
+      'AI coverage, human verification, and your personal progress are stored and displayed separately.',
   },
   {
-    icon: HelpCircle,
-    title: 'Honest Uncertainty',
+    icon: Sparkles,
+    title: 'AI Study Assistant & Practice',
     description:
-      'When transcripts are unavailable, topics are marked Unknown / Not Verified — never falsely labeled missing or covered.',
-    accent: 'ivory',
+      'Generate on-demand notes, summaries, and server-graded MCQs without inflating topic completion.',
   },
 ];
 
 const WORKFLOW_STEPS = [
   {
     num: '01',
-    title: 'Select or Upload Syllabus',
-    desc: 'Pick your university syllabus or upload a scanned / digital PDF (English + Hindi OCR).',
+    title: 'Upload Your Syllabus',
+    desc: 'Upload a digital or scanned college syllabus PDF (English + Hindi OCR supported).',
   },
   {
     num: '02',
-    title: 'Discover & Compare',
-    desc: 'Find free YouTube playlists, NPTEL/SWAYAM courses, and legal textbooks mapped to every topic.',
+    title: 'Select Subjects',
+    desc: 'Review extracted units and topics, pick your subjects, and choose a preferred language.',
   },
   {
     num: '03',
-    title: 'Verify Evidence & Plan',
-    desc: 'Inspect transcript-backed coverage reports and build a personal week-by-week study schedule.',
+    title: 'Study With Verified Paths',
+    desc: 'Open curated playlists, inspect coverage evidence, practice MCQs, and track progress.',
   },
 ];
 
@@ -106,63 +95,37 @@ export function LandingPage() {
   return (
     <PublicLayout>
       {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-line/60">
-        <div className="pointer-events-none absolute inset-0 bg-subtle-grid opacity-70" aria-hidden="true" />
-        <div
-          className="pointer-events-none absolute -top-32 left-1/2 h-[420px] w-[780px] -translate-x-1/2 rounded-full bg-electric/15 blur-3xl"
-          aria-hidden="true"
-        />
+      <section className="border-b border-[#E5E5E5] bg-white">
+        <div className="mx-auto max-w-6xl px-4 pb-20 pt-20 sm:px-6 sm:pb-24 sm:pt-28 lg:px-8">
+          <div className="mx-auto max-w-3xl text-center">
+            {apiStatus === 'ready' && (
+              <p className="mb-5 text-xs font-medium uppercase tracking-[0.18em] text-[#666666]">
+                Free for Students
+              </p>
+            )}
 
-        <div className="relative mx-auto max-w-7xl px-4 pb-20 pt-16 sm:px-6 sm:pb-24 sm:pt-24 lg:px-8">
-          <div className="mx-auto max-w-4xl text-center">
-            <div className="mb-6 flex flex-wrap items-center justify-center gap-2.5">
-              <Badge variant="lime">
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                100% Free for Students
-              </Badge>
-              <Badge variant={apiStatus === 'ready' ? 'violet' : 'dashed'}>
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    apiStatus === 'ready'
-                      ? 'bg-lime'
-                      : apiStatus === 'checking'
-                        ? 'animate-pulse bg-electric'
-                        : 'bg-rose-400'
-                  }`}
-                  aria-hidden="true"
-                />
-                {apiStatus === 'ready'
-                  ? 'System Online'
-                  : apiStatus === 'checking'
-                    ? 'Checking status...'
-                    : 'Service degraded'}
-              </Badge>
-            </div>
-
-            <h1 className="font-display text-4xl font-extrabold tracking-tight text-ivory sm:text-6xl sm:leading-[1.08]">
-              Your Syllabus. Your Resources.{' '}
-              <span className="text-brand-gradient">Your Learning Path.</span>
+            <h1 className="font-display text-4xl font-bold tracking-tight text-[#111111] sm:text-6xl sm:leading-[1.06]">
+              Your Syllabus. Your Resources. Your Learning Path.
             </h1>
 
-            <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-muted sm:text-lg">
-              Stop guessing whether a playlist matches your university exam. SyllabusSync checks
-              actual learning content against your syllabus topics, surfaces what is missing or
-              unverified, and turns it into a personalized roadmap.
+            <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-[#666666] sm:text-lg">
+              Upload your syllabus PDF once. SyllabusSync extracts your subjects, matches the best
+              free learning resources, verifies what is actually covered, and organizes your study
+              plan.
             </p>
 
-            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
               {isAuthenticated ? (
                 <>
                   <Link to="/dashboard">
                     <Button size="lg">
-                      Open Student Dashboard
+                      Open Dashboard
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   </Link>
-                  <Link to="/compare">
+                  <Link to="/syllabi">
                     <Button variant="outline" size="lg">
-                      <GitCompare className="h-4 w-4" aria-hidden="true" />
-                      Compare Playlists
+                      Upload Syllabus
                     </Button>
                   </Link>
                 </>
@@ -170,13 +133,13 @@ export function LandingPage() {
                 <>
                   <Link to="/register">
                     <Button size="lg">
-                      Get Started Free
+                      Get Started
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   </Link>
-                  <Link to="/universities">
+                  <Link to="/login">
                     <Button variant="outline" size="lg">
-                      Explore Universities
+                      Sign In
                     </Button>
                   </Link>
                 </>
@@ -185,15 +148,15 @@ export function LandingPage() {
           </div>
 
           {/* 3-Step Workflow Strip */}
-          <div className="mx-auto mt-16 grid max-w-5xl gap-4 md:grid-cols-3">
+          <div className="mx-auto mt-20 grid max-w-5xl gap-4 md:grid-cols-3">
             {WORKFLOW_STEPS.map((step) => (
               <div
                 key={step.num}
-                className="rounded-2xl border border-line bg-surface/80 p-5 backdrop-blur-sm"
+                className="rounded-xl border border-[#E5E5E5] bg-[#F7F7F7] p-6 transition-colors duration-150 hover:border-[#CCCCCC]"
               >
-                <span className="font-mono text-xs font-semibold text-lime">{step.num}</span>
-                <h2 className="mt-2 text-sm font-semibold text-ivory">{step.title}</h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-muted">{step.desc}</p>
+                <span className="font-mono text-xs text-[#999999]">{step.num}</span>
+                <h2 className="mt-2.5 text-sm font-semibold text-[#111111]">{step.title}</h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#666666]">{step.desc}</p>
               </div>
             ))}
           </div>
@@ -201,69 +164,52 @@ export function LandingPage() {
       </section>
 
       {/* Feature Grid */}
-      <section className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-        <div className="mb-10 max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-widest text-electric-soft">
-            Built for Exam Clarity
+      <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mb-12 max-w-2xl">
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#666666]">
+            How It Helps
           </p>
-          <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-ivory sm:text-3xl">
-            Everything students need to study with verified coverage
+          <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
+            Focused tools built around your actual syllabus
           </h2>
         </div>
 
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map(({ icon: Icon, title, description, accent }) => {
-            const iconBox =
-              accent === 'lime'
-                ? 'border-lime/30 bg-lime/10 text-lime'
-                : accent === 'ivory'
-                  ? 'border-ivory/25 bg-ivory/10 text-ivory'
-                  : 'border-electric/35 bg-electric/15 text-electric-soft';
-            return (
-              <Card key={title} interactive className="flex flex-col">
-                <div
-                  className={`mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl border ${iconBox}`}
-                >
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <h3 className="text-base font-semibold text-ivory">{title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted">{description}</p>
-              </Card>
-            );
-          })}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {FEATURES.map(({ icon: Icon, title, description }) => (
+            <Card key={title} interactive className="flex flex-col">
+              <Icon className="mb-4 h-5 w-5 text-[#111111]" aria-hidden="true" />
+              <h3 className="text-base font-semibold text-[#111111]">{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#666666]">{description}</p>
+            </Card>
+          ))}
         </div>
 
-        {/* Coverage Transparency Showcase */}
-        <Card className="mt-14 border-electric/30 bg-gradient-to-br from-card via-surface to-card p-7 sm:p-8">
+        {/* Coverage States */}
+        <Card className="mt-14 bg-[#F7F7F7] p-7 sm:p-8">
           <div className="flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
             <div className="max-w-xl">
-              <p className="text-xs font-semibold uppercase tracking-widest text-lime">
-                Evidence Transparency
+              <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#666666]">
+                Honest Coverage Reporting
               </p>
-              <h2 className="mt-1.5 font-display text-xl font-bold text-ivory sm:text-2xl">
-                Four distinct coverage states — zero guesswork
+              <h2 className="mt-1.5 font-display text-xl font-bold text-[#111111] sm:text-2xl">
+                Four distinct coverage states
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-muted">
-                Lack of transcript evidence never gets misrepresented as missing content. Every
-                classification keeps AI analysis, human verification, and your study progress
-                strictly independent.
+              <p className="mt-2 text-sm leading-relaxed text-[#666666]">
+                When transcripts are unavailable, topics remain Unknown / Not Verified instead of
+                being guessed as missing or covered.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2.5">
+            <div className="flex flex-wrap gap-2">
               <Badge variant="lime" className="px-3 py-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Fully Covered
               </Badge>
-              <Badge variant="violet" className="px-3 py-1.5">
-                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+              <Badge variant="warning" className="px-3 py-1.5">
                 Partially Covered
               </Badge>
               <Badge variant="danger" className="px-3 py-1.5">
-                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                 Missing
               </Badge>
               <Badge variant="dashed" className="px-3 py-1.5">
-                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
                 Unknown / Not Verified
               </Badge>
             </div>

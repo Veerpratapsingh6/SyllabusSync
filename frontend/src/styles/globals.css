@@ -3,26 +3,30 @@
 @tailwind utilities;
 
 :root {
-  --color-obsidian: #111116;
-  --color-surface: #16161E;
-  --color-card: #1C1C26;
-  --color-elevated: #242432;
-  --color-line: #2B2B3B;
-  --color-line-strong: #3D3D54;
-  --color-electric: #9673FF;
-  --color-electric-deep: #6A47E5;
-  --color-lime: #C4F36B;
-  --color-ivory: #F4F0E8;
-  --color-muted: #ACA8A0;
+  --color-obsidian: #FFFFFF;
+  --color-surface: #F7F7F7;
+  --color-card: #FFFFFF;
+  --color-elevated: #F0F0F0;
+  --color-line: #E5E5E5;
+  --color-line-strong: #CCCCCC;
+  --color-primary: #000000;
+  --color-primary-hover: #333333;
+  --color-text: #111111;
+  --color-text-secondary: #666666;
+  --color-muted: #999999;
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html,
   body,
   #root {
     min-height: 100%;
     background-color: var(--color-obsidian);
-    color: var(--color-ivory);
+    color: var(--color-text);
     overflow-x: hidden;
   }
 
@@ -30,61 +34,45 @@
   h2,
   h3 {
     font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.02em;
   }
 
   *:focus-visible {
-    outline: 2px solid var(--color-electric);
+    outline: 2px solid #000000;
     outline-offset: 2px;
   }
 
   select option {
-    background-color: var(--color-card);
-    color: var(--color-ivory);
+    background-color: #FFFFFF;
+    color: #111111;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: #000000;
   }
 }
 
-@layer utilities {
-  .bg-ambient-mesh {
-    background-image:
-      radial-gradient(ellipse 65% 45% at 15% -5%, rgba(150, 115, 255, 0.14), transparent 60%),
-      radial-gradient(ellipse 50% 35% at 88% 5%, rgba(196, 243, 107, 0.08), transparent 55%);
-  }
-
-  .bg-subtle-grid {
-    background-image:
-      linear-gradient(to right, rgba(244, 240, 232, 0.035) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(244, 240, 232, 0.035) 1px, transparent 1px);
-    background-size: 48px 48px;
-  }
-
-  .text-brand-gradient {
-    background: linear-gradient(110deg, #F4F0E8 0%, #BFA9FF 45%, #C4F36B 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-}
-
-/* Polished dark scrollbar */
+/* Restrained light scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--color-obsidian);
+  background: #F7F7F7;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-line-strong);
+  background: #D4D4D4;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-electric);
+  background: #999999;
 }
 
-/* Subtle shimmer animation for loading skeletons */
+/* Subtle light shimmer animation for loading skeletons */
 @keyframes ss-shimmer {
   0% {
     background-position: 200% 0;
@@ -97,10 +85,24 @@
 .skeleton-shimmer {
   background: linear-gradient(
     90deg,
-    rgba(28, 28, 38, 0.9) 25%,
-    rgba(43, 43, 59, 0.9) 50%,
-    rgba(28, 28, 38, 0.9) 75%
+    #F2F2F2 25%,
+    #E6E6E6 50%,
+    #F2F2F2 75%
   );
   background-size: 200% 100%;
-  animation: ss-shimmer 1.6s ease-in-out infinite;
+  animation: ss-shimmer 1.5s ease-in-out infinite;
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -21,6 +21,8 @@ export const coverageApi = {
 
   verifyCoverage: (evidenceId, payload) =>
     apiClient.patch(`/coverage/${evidenceId}/verify`, payload).then((r) => r.data),
+  getEvidenceHistory: (evidenceId) =>
+    apiClient.get(`/coverage/${evidenceId}/history`).then((r) => r.data),
 
   listTranscripts: (resourceId) =>
     apiClient.get(`/resources/${resourceId}/transcripts`).then((r) => r.data),

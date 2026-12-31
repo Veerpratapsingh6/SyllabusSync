@@ -6,14 +6,18 @@ import {
   Bookmark,
   CalendarDays,
   CheckCircle2,
-  GitCompare,
+  Clock,
+  ExternalLink,
   GraduationCap,
   HelpCircle,
+  ListChecks,
+  PlayCircle,
   ShieldCheck,
   Sparkles,
   XCircle,
 } from 'lucide-react';
 import { plannerApi } from '../api/plannerApi.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import { PublicLayout } from '../layouts/PublicLayout.jsx';
 import { Button } from '../components/ui/Button.jsx';
 import { Card } from '../components/ui/Card.jsx';
@@ -31,7 +35,65 @@ function formatRelative(iso) {
   }
 }
 
+function setupStateBanner(state) {
+  switch (state) {
+    case 'no_syllabus_uploaded':
+      return {
+        variant: 'info',
+        text: 'Upload your syllabus PDF once to extract subjects, generate playlists, and resume anytime.',
+        ctaLabel: 'Upload Syllabus',
+        ctaTo: '/syllabi',
+      };
+    case 'syllabus_uploaded_no_selection':
+      return {
+        variant: 'info',
+        text: 'Your syllabus is saved. Select the subjects you want to focus on to unlock resource discovery.',
+        ctaLabel: 'Select Subjects',
+        ctaTo: '/syllabi',
+      };
+    case 'subjects_selected_no_resources':
+      return {
+        variant: 'info',
+        text: 'Your subjects are saved. Generate playlists and topic-mapped resources once, then resume anytime.',
+        ctaLabel: 'Generate Resources',
+        ctaTo: '/syllabi',
+      };
+    case 'resource_generation_in_progress':
+      return {
+        variant: 'info',
+        text: 'Resource discovery is currently running in the background for one or more saved subjects.',
+        ctaLabel: 'View Progress',
+        ctaTo: null,
+      };
+    case 'learning_path_partial':
+      return {
+        variant: 'info',
+        text: 'Some saved subjects have partial or quota-limited learning paths. Existing results remain safe to study.',
+        ctaLabel: 'Open Syllabus',
+        ctaTo: '/syllabi',
+      };
+    case 'learning_path_unavailable':
+      return {
+        variant: 'error',
+        text: 'Your latest resource generation run failed for your saved subjects. You can retry without re-uploading.',
+        ctaLabel: 'Open Syllabus',
+        ctaTo: '/syllabi',
+      };
+    default:
+      return null;
+  }
+}
+
+function lpStatusBadge(status) {
+  if (status === 'ready') return { variant: 'lime', label: 'Ready to Resume' };
+  if (status === 'partial') return { variant: 'violet', label: 'Partially Ready' };
+  if (status === 'in_progress') return { variant: 'violet', label: 'Generating' };
+  if (status === 'unavailable') return { variant: 'danger', label: 'Unavailable' };
+  return { variant: 'dashed', label: 'Not Generated' };
+}
+
 export function StudentDashboardPage() {
+  const { initializing, isAuthenticated } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -41,14 +103,22 @@ export function StudentDashboardPage() {
     setError('');
     plannerApi
       .getDashboard()
-      .then((res) => setData(res))
-      .catch((err) => setError(err.message || 'Could not load student dashboard.'))
+      .then((dash) => setData(dash))
+      .catch((err) => setError(err?.message || 'Could not load student dashboard.'))
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
+    if (initializing) {
+      setLoading(true);
+      return;
+    }
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
     load();
-  }, [load]);
+  }, [initializing, isAuthenticated, load]);
 
   const ctx = data?.academic_context || {};
   const prog = data?.student_progress_counts || {};
@@ -89,17 +159,17 @@ export function StudentDashboardPage() {
         {!loading && data && (
           <>
             {/* Academic Context Header */}
-            <Card className="relative border-electric/30 bg-gradient-to-br from-card via-surface to-card">
+            <Card className="relative border-line bg-card">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-widest text-electric-soft">
+                  <p className="text-xs font-semibold uppercase tracking-widest text-[#444444]">
                     Student Dashboard
                   </p>
-                  <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-ivory sm:text-3xl">
+                  <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
                     Welcome back, {data.user_name}
                   </h1>
                   <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <GraduationCap className="h-4 w-4 shrink-0 text-lime" aria-hidden="true" />
+                    <GraduationCap className="h-4 w-4 shrink-0 text-[#111111]" aria-hidden="true" />
                     {ctx.university_name || ctx.custom_university_name ? (
                       <span className="break-words">
                         {[
@@ -145,16 +215,248 @@ export function StudentDashboardPage() {
               </div>
             )}
 
+            {/* One-Time Syllabus Setup & Persistent Resume Learning */}
+            {(() => {
+              const banner = setupStateBanner(data.setup_state);
+              const savedSubjects = data.saved_subjects || [];
+              const savedSyllabi = data.saved_syllabi || [];
+              const lastSubj = data.last_studied_subject;
+              const upcoming = data.upcoming_tasks || [];
+              const overdue = data.overdue_tasks || [];
+              const ctaTo =
+                banner?.ctaTo || data.last_accessed_learning_path?.url || '/syllabi';
+
+              return (
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-[#111111]">
+                        Saved Subjects &amp; Resume Learning
+                      </h2>
+                      <p className="text-xs text-muted">
+                        Opening a saved learning path reads persisted records only — zero
+                        re-upload, zero automatic regeneration, zero YouTube quota used.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {data.last_accessed_learning_path?.url && (
+                        <Link to={data.last_accessed_learning_path.url}>
+                          <Button variant="outline" size="sm">
+                            <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+                            Multi-Progress
+                          </Button>
+                        </Link>
+                      )}
+                      {savedSyllabi.length > 0 && (
+                        <Link
+                          to="/syllabi"
+                          className="text-xs font-semibold text-[#111111] hover:underline"
+                        >
+                          Manage Saved Syllabus ({savedSyllabi.length}) →
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+
+                  {banner && (
+                    <Alert variant={banner.variant}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <span>{banner.text}</span>
+                        <Link to={ctaTo}>
+                          <Button variant="lime" size="sm">
+                            {banner.ctaLabel}
+                          </Button>
+                        </Link>
+                      </div>
+                    </Alert>
+                  )}
+
+                  {lastSubj && (
+                    <Card className="flex flex-col gap-3 border-line-strong bg-surface sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#111111]">
+                          Last Studied Subject
+                        </p>
+                        <p className="mt-0.5 truncate text-sm font-bold text-[#111111]">
+                          {lastSubj.code}: {lastSubj.title}
+                        </p>
+                        <p className="text-xs text-muted">
+                          {lastSubj.completed_topics}/{lastSubj.total_topics} topics completed •{' '}
+                          {lastSubj.completion_percent}% • Last studied{' '}
+                          {formatRelative(lastSubj.last_studied_at)}
+                        </p>
+                      </div>
+                      <Link to={lastSubj.resume_url} state={{ from: 'dashboard' }}>
+                        <Button variant="lime" size="sm">
+                          <PlayCircle className="h-4 w-4" aria-hidden="true" />
+                          Continue Learning
+                        </Button>
+                      </Link>
+                    </Card>
+                  )}
+
+                  {savedSubjects.length > 0 && (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {savedSubjects.map((ss) => {
+                        const badge = lpStatusBadge(ss.learning_path_status);
+                        return (
+                          <Card
+                            key={`${ss.syllabus_version_id}-${ss.subject_id}`}
+                            className="flex flex-col justify-between gap-3 border-line"
+                          >
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-semibold text-[#444444]">
+                                  {ss.code}
+                                </span>
+                                <Badge variant={badge.variant}>{badge.label}</Badge>
+                              </div>
+                              <div>
+                                <h3 className="text-base font-semibold text-[#111111]">{ss.title}</h3>
+                                {ss.syllabus_version_label && (
+                                  <p className="text-[11px] text-muted">
+                                    Syllabus: {ss.syllabus_version_label} • Lang:{' '}
+                                    {ss.preferred_language.toUpperCase()}
+                                  </p>
+                                )}
+                              </div>
+                              {ss.primary_playlist_title ? (
+                                <p className="flex items-center gap-1.5 text-xs text-[#555555]">
+                                  <PlayCircle className="h-3.5 w-3.5 shrink-0 text-[#111111]" />
+                                  <span className="truncate">{ss.primary_playlist_title}</span>
+                                </p>
+                              ) : (
+                                <p className="text-xs italic text-muted">
+                                  No primary playlist saved yet.
+                                </p>
+                              )}
+                              <div className="space-y-1">
+                                <div className="flex justify-between text-xs text-muted">
+                                  <span>
+                                    Done: {ss.completed_topics} • Active: {ss.in_progress_topics}
+                                    {ss.needs_revision_topics > 0
+                                      ? ` • Revision: ${ss.needs_revision_topics}`
+                                      : ''}{' '}
+                                    • Pending: {ss.pending_topics}
+                                  </span>
+                                  <span className="font-semibold text-[#111111]">
+                                    {ss.completion_percent}%
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
+                                  <div
+                                    className="h-full rounded-full bg-black transition-all"
+                                    style={{ width: `${ss.completion_percent}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                              <Link to={ss.resume_url} state={{ from: 'dashboard' }}>
+                                <Button variant="lime" size="sm">
+                                  {ss.learning_path_status === 'ready' ||
+                                  ss.learning_path_status === 'partial'
+                                    ? 'Resume Learning Path'
+                                    : 'Open Subject'}
+                                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                                </Button>
+                              </Link>
+                              {ss.primary_playlist_url && (
+                                <a
+                                  href={ss.primary_playlist_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs text-[#444444] hover:underline"
+                                >
+                                  Playlist
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                </a>
+                              )}
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {(overdue.length > 0 || upcoming.length > 0) && (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <Card className="space-y-3 border-line-strong">
+                        <h3 className="flex items-center gap-2 text-sm font-bold text-[#111111]">
+                          <Clock className="h-4 w-4" aria-hidden="true" />
+                          Overdue Tasks ({overdue.length})
+                        </h3>
+                        {overdue.length === 0 ? (
+                          <p className="text-xs text-muted">No overdue tasks — nicely on track!</p>
+                        ) : (
+                          <ul className="space-y-2 text-xs">
+                            {overdue.slice(0, 5).map((tk) => (
+                              <li
+                                key={tk.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-line-strong bg-surface px-3 py-2"
+                              >
+                                <Link
+                                  to={`/planner/${tk.study_plan_id}`}
+                                  className="min-w-0 truncate font-medium text-[#111111] hover:text-[#111111]"
+                                >
+                                  {tk.subject_code}: {tk.topic_title}
+                                </Link>
+                                <span className="shrink-0 text-[#111111]">{tk.scheduled_date}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </Card>
+
+                      <Card className="space-y-3">
+                        <h3 className="flex items-center gap-2 text-sm font-bold text-[#111111]">
+                          <CalendarDays className="h-4 w-4 text-[#444444]" aria-hidden="true" />
+                          Upcoming 7 Days ({upcoming.length})
+                        </h3>
+                        {upcoming.length === 0 ? (
+                          <p className="text-xs text-muted">No tasks due in the next 7 days.</p>
+                        ) : (
+                          <ul className="space-y-2 text-xs">
+                            {upcoming.slice(0, 5).map((tk) => (
+                              <li
+                                key={tk.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+                              >
+                                <Link
+                                  to={`/planner/${tk.study_plan_id}`}
+                                  className="min-w-0 truncate font-medium text-[#111111] hover:text-[#444444]"
+                                >
+                                  {tk.subject_code}: {tk.topic_title}
+                                </Link>
+                                <span className="shrink-0 text-muted">{tk.scheduled_date}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </Card>
+                    </div>
+                  )}
+                </section>
+              );
+            })()}
+
             {/* Three Strictly Independent Planes + Planner Stats */}
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-              <Card className="space-y-3 border-lime/25">
-                <p className="text-xs font-semibold uppercase tracking-wide text-lime">
+              <Card className="space-y-3 border-line">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#111111]">
                   Your Learning Progress
                 </p>
-                <p className="font-display text-3xl font-bold text-lime">{studentPct}%</p>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
+                <p className="font-display text-3xl font-bold text-[#111111]">{studentPct}%</p>
+                <div
+                  role="progressbar"
+                  aria-label="Overall student learning progress"
+                  aria-valuenow={studentPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2 w-full overflow-hidden rounded-full bg-[#E5E5E5]"
+                >
                   <div
-                    className="h-full rounded-full bg-lime transition-all"
+                    className="h-full rounded-full bg-black transition-all"
                     style={{ width: `${studentPct}%` }}
                   />
                 </div>
@@ -164,9 +466,9 @@ export function StudentDashboardPage() {
                 </p>
               </Card>
 
-              <Card className="space-y-3 border-electric/25">
-                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-electric-soft">
-                  <Sparkles className="h-3.5 w-3.5 text-electric-soft" aria-hidden="true" />
+              <Card className="space-y-3 border-line">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#444444]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#444444]" aria-hidden="true" />
                   AI Syllabus Coverage
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -189,9 +491,9 @@ export function StudentDashboardPage() {
                 </p>
               </Card>
 
-              <Card className="space-y-3 border-ivory/15">
-                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ivory">
-                  <ShieldCheck className="h-3.5 w-3.5 text-ivory" aria-hidden="true" />
+              <Card className="space-y-3 border-line">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#111111]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#111111]" aria-hidden="true" />
                   Human Verification Plane
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -206,23 +508,19 @@ export function StudentDashboardPage() {
               </Card>
 
               <Card className="space-y-3">
-                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ivory-dim">
-                  <CalendarDays className="h-3.5 w-3.5 text-electric-soft" aria-hidden="true" />
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#555555]">
+                  <CalendarDays className="h-3.5 w-3.5 text-[#444444]" aria-hidden="true" />
                   Study Planner &amp; Saved
                 </p>
-                <p className="font-display text-3xl font-bold text-ivory">
+                <p className="font-display text-3xl font-bold text-[#111111]">
                   {stats.completed_tasks || 0}
                   <span className="text-xl text-muted">/{stats.total_tasks || 0}</span>
                   <span className="ml-2 text-xs font-normal text-muted">tasks done</span>
                 </p>
                 <div className="flex flex-wrap gap-3 text-[11px] text-muted">
                   <span className="inline-flex items-center gap-1">
-                    <Bookmark className="h-3 w-3 text-electric-soft" />
+                    <Bookmark className="h-3 w-3 text-[#444444]" />
                     {stats.bookmarks_count || 0} bookmarks
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <GitCompare className="h-3 w-3 text-lime" />
-                    {stats.saved_comparisons_count || 0} comparisons
                   </span>
                 </div>
               </Card>
@@ -231,28 +529,23 @@ export function StudentDashboardPage() {
             {/* Enrolled Subjects */}
             <section className="space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-bold text-ivory">Enrolled Subjects</h2>
+                <h2 className="font-display text-lg font-bold text-[#111111]">Enrolled Subjects</h2>
                 <Link
-                  to="/universities"
-                  className="text-xs font-semibold text-electric-soft hover:text-ivory hover:underline"
+                  to="/syllabi"
+                  className="text-xs font-semibold text-[#111111] hover:underline"
                 >
-                  Explore Universities &amp; Syllabi →
+                  Upload Syllabus →
                 </Link>
               </div>
 
               {data.enrolled_subjects.length === 0 ? (
                 <Card>
-                  <p className="text-sm leading-relaxed text-muted">
-                    No subjects are linked to your current profile yet. Select your university,
-                    programme, syllabus version, and semester in{' '}
-                    <Link to="/universities" className="font-medium text-electric-soft hover:underline">
-                      University Explorer
-                    </Link>{' '}
-                    or upload your syllabus PDF in{' '}
-                    <Link to="/syllabi" className="font-medium text-lime hover:underline">
+                  <p className="text-sm leading-relaxed text-[#666666]">
+                    No subjects are linked to your current profile yet. Upload your syllabus PDF in{' '}
+                    <Link to="/syllabi" className="font-medium text-[#111111] underline">
                       Syllabus Upload
-                    </Link>
-                    .
+                    </Link>{' '}
+                    to extract subjects and build your learning path.
                   </p>
                 </Card>
               ) : (
@@ -270,18 +563,18 @@ export function StudentDashboardPage() {
                             {subj.total_topics} topics • {subj.credits} credits
                           </span>
                         </div>
-                        <h3 className="mt-2.5 text-base font-semibold text-ivory">{subj.title}</h3>
+                        <h3 className="mt-2.5 text-base font-semibold text-[#111111]">{subj.title}</h3>
 
                         <div className="mt-3.5 space-y-1.5">
                           <div className="flex items-center justify-between text-xs text-muted">
                             <span>Your Progress</span>
-                            <span className="font-semibold text-lime">
+                            <span className="font-semibold text-[#111111]">
                               {subj.student_completion_percent}%
                             </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
                             <div
-                              className="h-full rounded-full bg-lime transition-all"
+                              className="h-full rounded-full bg-black transition-all"
                               style={{ width: `${subj.student_completion_percent}%` }}
                             />
                           </div>
@@ -306,25 +599,19 @@ export function StudentDashboardPage() {
                       <div className="flex flex-wrap gap-2 border-t border-line pt-3.5 text-xs">
                         <Link
                           to={`/subjects/${subj.subject_id}`}
-                          className="rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-medium text-ivory transition-colors hover:border-electric/50"
+                          className="rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-medium text-[#111111] transition-colors hover:border-[#999999]"
                         >
                           Syllabus
                         </Link>
                         <Link
                           to={`/coverage/${subj.subject_id}`}
-                          className="rounded-lg border border-electric/40 bg-electric/15 px-3 py-1.5 font-medium text-electric-soft transition-colors hover:bg-electric/25"
+                          className="rounded-lg border border-line-strong bg-[#F5F5F5] px-3 py-1.5 font-medium text-[#111111] transition-colors hover:bg-[#E5E5E5]"
                         >
                           Coverage
                         </Link>
                         <Link
-                          to={`/compare/${subj.subject_id}`}
-                          className="rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-medium text-ivory transition-colors hover:border-electric/50"
-                        >
-                          Compare
-                        </Link>
-                        <Link
                           to={`/books/${subj.subject_id}`}
-                          className="rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-medium text-ivory transition-colors hover:border-electric/50"
+                          className="rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-medium text-[#111111] transition-colors hover:border-[#999999]"
                         >
                           Books
                         </Link>
@@ -339,10 +626,10 @@ export function StudentDashboardPage() {
             <div className="grid gap-5 lg:grid-cols-2">
               <Card>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-bold text-ivory">Active Study Plans</h2>
+                  <h2 className="font-display text-base font-bold text-[#111111]">Active Study Plans</h2>
                   <Link
                     to="/planner"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-electric-soft hover:text-ivory hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#444444] hover:text-[#111111] hover:underline"
                   >
                     Manage Plans
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -359,10 +646,10 @@ export function StudentDashboardPage() {
                       <li key={pl.id}>
                         <Link
                           to={`/planner/${pl.id}`}
-                          className="block rounded-xl border border-line bg-surface p-3.5 transition-all hover:border-electric/50 hover:bg-elevated/60"
+                          className="block rounded-xl border border-line bg-surface p-3.5 transition-all hover:border-[#999999] hover:bg-[#F5F5F5]"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-semibold text-ivory">{pl.title}</p>
+                            <p className="text-sm font-semibold text-[#111111]">{pl.title}</p>
                             <Badge variant={pl.origin === 'ai_suggested' ? 'violet' : 'ivory'}>
                               {pl.origin === 'ai_suggested'
                                 ? 'AI Suggested'
@@ -373,7 +660,7 @@ export function StudentDashboardPage() {
                           </div>
                           <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-card">
                             <div
-                              className="h-full rounded-full bg-lime"
+                              className="h-full rounded-full bg-black"
                               style={{ width: `${pl.completion_percent}%` }}
                             />
                           </div>
@@ -389,8 +676,8 @@ export function StudentDashboardPage() {
               </Card>
 
               <Card>
-                <h2 className="flex items-center gap-2 font-display text-base font-bold text-ivory">
-                  <Activity className="h-4 w-4 text-lime" aria-hidden="true" />
+                <h2 className="flex items-center gap-2 font-display text-base font-bold text-[#111111]">
+                  <Activity className="h-4 w-4 text-[#111111]" aria-hidden="true" />
                   Recent Activity
                 </h2>
                 {data.recent_activity.length === 0 ? (
@@ -409,12 +696,12 @@ export function StudentDashboardPage() {
                           {item.link ? (
                             <Link
                               to={item.link}
-                              className="font-medium text-ivory hover:text-electric-soft"
+                              className="font-medium text-[#111111] hover:text-[#444444]"
                             >
                               {item.title}
                             </Link>
                           ) : (
-                            <p className="font-medium text-ivory">{item.title}</p>
+                            <p className="font-medium text-[#111111]">{item.title}</p>
                           )}
                           {item.subtitle && (
                             <p className="mt-0.5 text-muted">{item.subtitle}</p>

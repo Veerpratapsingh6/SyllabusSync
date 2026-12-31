@@ -15,7 +15,7 @@ class ExtractedTopic(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     description: str | None = None
     difficulty_level: Literal["beginner", "intermediate", "advanced", "unspecified"] = "unspecified"
-    estimated_minutes: int | None = Field(default=None, gt=0)
+    estimated_minutes: int | None = Field(default=None, ge=1)
     keywords: list[str] = Field(default_factory=list)
     subtopics: list[ExtractedSubtopic] = Field(default_factory=list)
     confidence: float = Field(default=0.7, ge=0.0, le=1.0)

@@ -166,9 +166,7 @@ def _call_gemini_embed(
     if len(vectors) != len(texts):
         raise AppError(
             code="EMBEDDING_COUNT_MISMATCH",
-            message=(
-                f"Expected {len(texts)} embedding vectors from provider, got {len(vectors)}."
-            ),
+            message=(f"Expected {len(texts)} embedding vectors from provider, got {len(vectors)}."),
             status_code=502,
         )
     return vectors
@@ -253,6 +251,17 @@ def embed_texts(
                 raise
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
+                err_code = getattr(exc, "code", None)
+                if err_code in {400, 401, 403, 404}:
+                    # Non-retryable client/auth/config error: fail immediately.
+                    break
+                is_transient = (
+                    (isinstance(err_code, int) and err_code in {429, 500, 502, 503, 504})
+                    or isinstance(exc, TimeoutError)
+                    or "timeout" in type(exc).__name__.lower()
+                )
+                if not is_transient:
+                    break
                 if attempt < max_retries:
                     time.sleep((1.5**attempt) + random.uniform(0.1, 0.3))  # noqa: S311
                     continue
@@ -512,12 +521,8 @@ def embed_subject_entities(
             }
         )
 
-    sim_count = embed_entities(
-        db, items=items, task_type="SEMANTIC_SIMILARITY", embed_fn=embed_fn
-    )
-    doc_count = embed_entities(
-        db, items=items, task_type="RETRIEVAL_DOCUMENT", embed_fn=embed_fn
-    )
+    sim_count = embed_entities(db, items=items, task_type="SEMANTIC_SIMILARITY", embed_fn=embed_fn)
+    doc_count = embed_entities(db, items=items, task_type="RETRIEVAL_DOCUMENT", embed_fn=embed_fn)
 
     tx_chunks = 0
     for res in resources:
@@ -568,11 +573,7 @@ def find_similar_embeddings(
     if entity_id_filter is not None:
         stmt = stmt.where(ContentEmbedding.entity_id == entity_id_filter)
 
-    rows = (
-        db.execute(stmt.order_by(distance.asc()).limit(max(1, min(50, limit))))
-        .mappings()
-        .all()
-    )
+    rows = db.execute(stmt.order_by(distance.asc()).limit(max(1, min(50, limit)))).mappings().all()
     return [
         {
             "embedding_id": r["id"],

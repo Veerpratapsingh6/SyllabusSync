@@ -18,6 +18,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -108,6 +109,14 @@ class StudyPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "daily_study_hours > 0 AND daily_study_hours <= 16",
             name="ck_study_plans_daily_hours",
         ),
+        CheckConstraint(
+            "hours_mode IN ('daily', 'weekly')",
+            name="ck_study_plans_hours_mode",
+        ),
+        CheckConstraint(
+            "weekly_study_hours IS NULL OR (weekly_study_hours > 0 AND weekly_study_hours <= 112)",
+            name="ck_study_plans_weekly_hours",
+        ),
         CheckConstraint("version_number >= 1", name="ck_study_plans_version_pos"),
         Index("ix_study_plans_user_status", "user_id", "status"),
     )
@@ -123,6 +132,13 @@ class StudyPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     daily_study_hours: Mapped[Decimal] = mapped_column(Numeric(4, 2), nullable=False)
+    hours_mode: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=text("'daily'")
+    )
+    weekly_study_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    study_days_of_week: Mapped[list[int] | None] = mapped_column(
+        ARRAY(SmallInteger), nullable=True
+    )
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     target_completion_date: Mapped[date] = mapped_column(Date, nullable=False)
     preferred_language: Mapped[str] = mapped_column(
@@ -149,6 +165,18 @@ class StudyPlanTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "task_type IN ('learn', 'practice', 'revision', 'buffer')",
             name="ck_study_plan_tasks_type",
         ),
+        CheckConstraint(
+            "task_status IN ('pending', 'in_progress', 'completed')",
+            name="ck_study_plan_tasks_task_status",
+        ),
+        CheckConstraint(
+            "recommended_timestamp_sec IS NULL OR recommended_timestamp_sec >= 0",
+            name="ck_study_plan_tasks_timestamp_nonneg",
+        ),
+        CheckConstraint(
+            "resource_role IS NULL OR resource_role IN ('primary', 'supplementary')",
+            name="ck_study_plan_tasks_resource_role",
+        ),
         CheckConstraint("estimated_minutes > 0", name="ck_study_plan_tasks_minutes_pos"),
         CheckConstraint("week_number >= 1", name="ck_study_plan_tasks_week_pos"),
         Index("ix_study_plan_tasks_plan_date", "study_plan_id", "scheduled_date"),
@@ -174,9 +202,36 @@ class StudyPlanTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_completed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    task_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'pending'")
+    )
+    recommended_video_resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("resources.id", ondelete="SET NULL"), nullable=True
+    )
+    recommended_timestamp_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resource_role: Mapped[str | None] = mapped_column(String(20), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class StudyPlanSubject(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "study_plan_subjects"
+    __table_args__ = (
+        UniqueConstraint("study_plan_id", "subject_id", name="uq_study_plan_subjects_pair"),
+        CheckConstraint("priority_order >= 0", name="ck_study_plan_subjects_prio_nonneg"),
+        Index("ix_study_plan_subjects_plan_id", "study_plan_id"),
+    )
+
+    study_plan_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("study_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="RESTRICT"), nullable=False
+    )
+    priority_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
 
 
 class Bookmark(UUIDPrimaryKeyMixin, TimestampMixin, Base):

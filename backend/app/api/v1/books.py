@@ -6,7 +6,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_current_user, require_roles, verify_origin_allowed
+from app.dependencies import (
+    check_auth_rate_limit,
+    get_current_user,
+    get_optional_current_user,
+    require_roles,
+    verify_origin_allowed,
+)
 from app.models.user import User
 from app.schemas.resource import BookSearchItemOut, ResourceOut, SubjectBooksResponse
 from app.services.ai import book_recommendation_service
@@ -17,9 +23,27 @@ router = APIRouter(tags=["books"])
 @router.get("/subjects/{subject_id}/books", response_model=SubjectBooksResponse)
 def get_subject_books(
     subject_id: uuid.UUID,
+    user: User | None = Depends(get_optional_current_user),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> SubjectBooksResponse:
-    data = book_recommendation_service.get_subject_books(db, subject_id=subject_id)
+    data = book_recommendation_service.get_subject_books(db, subject_id=subject_id, user=user)
+    return SubjectBooksResponse(**data)
+
+
+@router.post("/subjects/{subject_id}/books/refresh", response_model=SubjectBooksResponse)
+def refresh_subject_books(
+    subject_id: uuid.UUID,
+    request: Request,
+    max_results: int = Query(default=6, ge=1, le=12),
+    actor: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> SubjectBooksResponse:
+    """Explicitly discover & persist syllabus-aware legal books (cached, quota-safe)."""
+    check_auth_rate_limit(request, bucket="books_refresh")
+    verify_origin_allowed(request)
+    data = book_recommendation_service.discover_and_save_subject_books(
+        db, subject_id=subject_id, user=actor, max_results=max_results
+    )
     return SubjectBooksResponse(**data)
 
 

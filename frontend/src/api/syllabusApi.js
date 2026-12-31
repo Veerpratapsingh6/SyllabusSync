@@ -17,9 +17,12 @@ export const syllabusApi = {
     }),
   completeUpload: (uploadId) =>
     apiClient.post(`/syllabi/uploads/${uploadId}/complete`, {}).then((r) => r.data),
-  directUpload: (file, onProgress) => {
+  directUpload: (file, onProgress, uploadId = null) => {
     const form = new FormData();
     form.append('file', file);
+    if (uploadId) {
+      form.append('upload_id', uploadId);
+    }
     return apiClient
       .post('/syllabi/uploads', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -40,4 +43,10 @@ export const syllabusApi = {
   deleteUpload: (uploadId) => apiClient.delete(`/syllabi/uploads/${uploadId}`),
   getJob: (jobId) => apiClient.get(`/jobs/${jobId}`).then((r) => r.data),
   cancelJob: (jobId) => apiClient.post(`/jobs/${jobId}/cancel`, {}).then((r) => r.data),
+  getSelectedSubjects: (versionId) =>
+    apiClient.get(`/syllabus-versions/${versionId}/selected-subjects`).then((r) => r.data),
+  updateSelectedSubjects: (versionId, payload) =>
+    apiClient
+      .put(`/syllabus-versions/${versionId}/selected-subjects`, payload)
+      .then((r) => r.data),
 };

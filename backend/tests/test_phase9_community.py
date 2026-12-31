@@ -539,12 +539,88 @@ def test_audit_state_machines_no_dup_notifs_origin_and_session_revocation(
     assert sess.revoked_at is not None
     assert client.get("/api/v1/notifications", headers=h1).status_code == 401
 
-    # Admin self-deactivation forbidden
-    assert (
-        client.patch(
-            f"/api/v1/admin/users/{admin.id}/role",
-            json={"role": "admin", "is_active": False},
-            headers=admin_h,
-        ).status_code
-        == 400
+    # Admin self-deactivation and self-role-change are both forbidden
+    self_deact = client.patch(
+        f"/api/v1/admin/users/{admin.id}/role",
+        json={"role": "admin", "is_active": False},
+        headers=admin_h,
     )
+    assert self_deact.status_code == 400
+    assert self_deact.json()["error"]["code"] == "SELF_DEACTIVATION_FORBIDDEN"
+
+    self_demote = client.patch(
+        f"/api/v1/admin/users/{admin.id}/role",
+        json={"role": "student"},
+        headers=admin_h,
+    )
+    assert self_demote.status_code == 400
+    assert self_demote.json()["error"]["code"] == "SELF_ROLE_CHANGE_FORBIDDEN"
+
+    # Admin filtering by is_active returns deactivated user and hides active users
+    inactive_res = client.get("/api/v1/admin/users?is_active=false", headers=admin_h)
+    assert inactive_res.status_code == 200
+    inactive_ids = {u["id"] for u in inactive_res.json()["items"]}
+    assert str(s1.id) in inactive_ids
+    assert str(admin.id) not in inactive_ids
+
+    # Invalid role input rejected cleanly
+    bad_role = client.patch(
+        f"/api/v1/admin/users/{s1.id}/role",
+        json={"role": "superadmin"},
+        headers=admin_h,
+    )
+    assert bad_role.status_code == 422
+
+    # Admin can promote another user to admin, reactivate them, then demote & deactivate them
+    promote = client.patch(
+        f"/api/v1/admin/users/{s1.id}/role",
+        json={"role": "admin", "is_active": True},
+        headers=admin_h,
+    )
+    assert promote.status_code == 200
+    assert promote.json()["role"] == "admin"
+    assert promote.json()["is_active"] is True
+    assert client.get("/api/v1/admin/users", headers=h1).status_code == 200
+
+    # Admin can demote another admin -> immediately loses admin access
+    demote_other = client.patch(
+        f"/api/v1/admin/users/{s1.id}/role",
+        json={"role": "student"},
+        headers=admin_h,
+    )
+    assert demote_other.status_code == 200
+    assert demote_other.json()["role"] == "student"
+    assert client.get("/api/v1/admin/users", headers=h1).status_code == 403
+
+    # Admin can deactivate another admin account and revoke their sessions
+    admin2, admin2_h = _make_user(db, role="admin")
+    sess2 = UserSession(
+        user_id=admin2.id,
+        refresh_token_hash=f"hash-{uuid.uuid4().hex}",
+        csrf_secret=f"csrf-{uuid.uuid4().hex}",
+        token_family_id=uuid.uuid4(),
+        expires_at=admin2.created_at,
+    )
+    db.add(sess2)
+    db.flush()
+
+    deact_admin2 = client.patch(
+        f"/api/v1/admin/users/{admin2.id}/role",
+        json={"role": "admin", "is_active": False},
+        headers=admin_h,
+    )
+    assert deact_admin2.status_code == 200
+    assert deact_admin2.json()["is_active"] is False
+    db.refresh(sess2)
+    assert sess2.revoked_at is not None
+    assert client.get("/api/v1/admin/users", headers=admin2_h).status_code == 401
+
+    # Reactivating restores access
+    react_admin2 = client.patch(
+        f"/api/v1/admin/users/{admin2.id}/role",
+        json={"role": "admin", "is_active": True},
+        headers=admin_h,
+    )
+    assert react_admin2.status_code == 200
+    assert react_admin2.json()["is_active"] is True
+    assert client.get("/api/v1/admin/users", headers=admin2_h).status_code == 200

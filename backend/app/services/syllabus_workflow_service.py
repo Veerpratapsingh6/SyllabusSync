@@ -1,5 +1,6 @@
 """Syllabus upload, background extraction workflow, draft editing, and promotion service."""
 
+import hashlib
 import tempfile
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -166,9 +167,28 @@ def store_direct_pdf_upload(
     filename: str,
     content_type: str,
     file_bytes: bytes,
+    existing_upload_id: uuid.UUID | None = None,
 ) -> tuple[SyllabusUpload, BackgroundJob]:
-    """Store & security-verify multipart PDF upload and enqueue extraction job."""
-    _enforce_daily_upload_limit(db, user)
+    """Store & security-verify multipart PDF upload and enqueue extraction job.
+
+    When `existing_upload_id` is supplied (e.g. local_dev fallback after `/uploads/initiate`),
+    the existing `awaiting_upload` row is reused so one logical upload yields one DB record.
+    """
+    existing_upload: SyllabusUpload | None = None
+    if existing_upload_id is not None:
+        existing_upload = db.get(SyllabusUpload, existing_upload_id)
+        if existing_upload is None:
+            raise AppError(code="NOT_FOUND", message="Syllabus upload not found.", status_code=404)
+        _assert_upload_access(existing_upload, user)
+        if existing_upload.status != "awaiting_upload":
+            raise AppError(
+                code="INVALID_UPLOAD_STATE",
+                message=f"Upload cannot accept file from status '{existing_upload.status}'.",
+                status_code=409,
+            )
+    else:
+        _enforce_daily_upload_limit(db, user)
+
     safe_name, normalized_mime = validate_declared_upload(
         filename=filename,
         declared_mime=content_type or "application/pdf",
@@ -181,8 +201,12 @@ def store_direct_pdf_upload(
 
     try:
         verified = verify_pdf_file(tmp_path)
-        upload_id = uuid.uuid4()
-        storage_key = f"syllabi/{user.id}/{upload_id}.pdf"
+        if existing_upload is not None:
+            upload_id = existing_upload.id
+            storage_key = existing_upload.object_storage_key
+        else:
+            upload_id = uuid.uuid4()
+            storage_key = f"syllabi/{user.id}/{upload_id}.pdf"
         storage_service.put_file(
             storage_key=storage_key, local_file=tmp_path, content_type="application/pdf"
         )
@@ -190,19 +214,31 @@ def store_direct_pdf_upload(
         if tmp_path.exists():
             tmp_path.unlink()
 
-    upload = SyllabusUpload(
-        id=upload_id,
-        user_id=user.id,
-        object_storage_key=storage_key,
-        original_filename=safe_name,
-        declared_mime_type=normalized_mime,
-        verified_mime_type=verified.verified_mime_type,
-        file_size_bytes=verified.file_size_bytes,
-        sha256_hash=verified.sha256_hash,
-        page_count=verified.page_count,
-        status="queued",
-    )
-    db.add(upload)
+    if existing_upload is not None:
+        upload = existing_upload
+        upload.original_filename = safe_name
+        upload.declared_mime_type = normalized_mime
+        upload.verified_mime_type = verified.verified_mime_type
+        upload.file_size_bytes = verified.file_size_bytes
+        upload.sha256_hash = verified.sha256_hash
+        upload.page_count = verified.page_count
+        upload.status = "queued"
+        upload.error_code = None
+        upload.error_message = None
+    else:
+        upload = SyllabusUpload(
+            id=upload_id,
+            user_id=user.id,
+            object_storage_key=storage_key,
+            original_filename=safe_name,
+            declared_mime_type=normalized_mime,
+            verified_mime_type=verified.verified_mime_type,
+            file_size_bytes=verified.file_size_bytes,
+            sha256_hash=verified.sha256_hash,
+            page_count=verified.page_count,
+            status="queued",
+        )
+        db.add(upload)
     db.flush()
 
     job, _ = job_queue_service.enqueue_job(
@@ -289,39 +325,72 @@ def execute_extraction_job(db: Session, *, job: BackgroundJob) -> None:
     db.refresh(run)
 
     tmp_path: Path | None = None
+    tmp_text_path: Path | None = None
     try:
         job_queue_service.update_job_progress(db, job_id=job.id, progress_percent=10)
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-            tmp_path = Path(tmp.name)
-        storage_service.download_to_file(
-            storage_key=upload.object_storage_key, dest_path=tmp_path
-        )
 
-        verified = verify_pdf_file(tmp_path)
-        upload.verified_mime_type = verified.verified_mime_type
-        upload.file_size_bytes = verified.file_size_bytes
-        upload.sha256_hash = verified.sha256_hash
-        upload.page_count = verified.page_count
-        db.commit()
+        # Reuse previously extracted text on re-analysis when a non-empty text dump already exists.
+        reused_full_text: str | None = None
+        if upload.raw_extracted_text_key and upload.verified_mime_type == "application/pdf":
+            try:
+                if storage_service.object_exists(upload.raw_extracted_text_key):
+                    with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as tf:
+                        tmp_text_path = Path(tf.name)
+                    storage_service.download_to_file(
+                        storage_key=upload.raw_extracted_text_key, dest_path=tmp_text_path
+                    )
+                    decoded = tmp_text_path.read_text(encoding="utf-8", errors="replace")
+                    if decoded.strip():
+                        reused_full_text = decoded
+            except Exception:  # noqa: BLE001
+                reused_full_text = None
 
-        job_queue_service.update_job_progress(db, job_id=job.id, progress_percent=25)
-        upload.status = "ocr_running"
-        db.commit()
+        doc_text = None
+        if reused_full_text is not None:
+            full_text = reused_full_text
+            job_queue_service.update_job_progress(db, job_id=job.id, progress_percent=50)
+        else:
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            storage_service.download_to_file(
+                storage_key=upload.object_storage_key, dest_path=tmp_path
+            )
 
-        doc_text = extract_text_from_pdf(tmp_path)
-        upload.used_ocr = doc_text.used_ocr
-        upload.detected_language = doc_text.detected_language
-        raw_text_key = f"syllabi-text/{upload.id}/run-{run.run_number}.txt"
-        storage_service.put_bytes(
-            storage_key=raw_text_key,
-            data=doc_text.full_text.encode("utf-8"),
-            content_type="text/plain; charset=utf-8",
-        )
-        upload.raw_extracted_text_key = raw_text_key
-        run.ocr_engine_used = doc_text.ocr_engine_used
-        db.commit()
+            # Skip redundant deep PDF verification when upload already verified this exact SHA-256.
+            file_sha256 = hashlib.sha256(tmp_path.read_bytes()).hexdigest()
+            already_verified = (
+                upload.verified_mime_type == "application/pdf"
+                and upload.sha256_hash
+                and upload.sha256_hash == file_sha256
+                and upload.page_count
+            )
+            if not already_verified:
+                verified = verify_pdf_file(tmp_path)
+                upload.verified_mime_type = verified.verified_mime_type
+                upload.file_size_bytes = verified.file_size_bytes
+                upload.sha256_hash = verified.sha256_hash
+                upload.page_count = verified.page_count
+                db.commit()
 
-        if not doc_text.full_text.strip():
+            job_queue_service.update_job_progress(db, job_id=job.id, progress_percent=25)
+            upload.status = "ocr_running"
+            db.commit()
+
+            doc_text = extract_text_from_pdf(tmp_path)
+            upload.used_ocr = doc_text.used_ocr
+            upload.detected_language = doc_text.detected_language
+            raw_text_key = f"syllabi-text/{upload.id}/run-{run.run_number}.txt"
+            storage_service.put_bytes(
+                storage_key=raw_text_key,
+                data=doc_text.full_text.encode("utf-8"),
+                content_type="text/plain; charset=utf-8",
+            )
+            upload.raw_extracted_text_key = raw_text_key
+            run.ocr_engine_used = doc_text.ocr_engine_used
+            db.commit()
+            full_text = doc_text.full_text
+
+        if not full_text.strip():
             raise AppError(
                 code="EMPTY_DOCUMENT_TEXT",
                 message="No readable text could be extracted from this PDF even with OCR.",
@@ -332,24 +401,68 @@ def execute_extraction_job(db: Session, *, job: BackgroundJob) -> None:
         upload.status = "analyzing"
         db.commit()
 
-        extracted, usage = extract_structured_syllabus(db, raw_text=doc_text.full_text)
+        extracted, usage = extract_structured_syllabus(db, raw_text=full_text)
         report = validate_extracted_syllabus(extracted)
 
+        merged_usage = dict(usage)
+        if reused_full_text is not None:
+            merged_usage["reused_extracted_text"] = True
+        if doc_text is not None:
+            if doc_text.ocr_failed_pages:
+                merged_usage["ocr_failed_pages"] = list(doc_text.ocr_failed_pages)
+            if doc_text.empty_pages:
+                merged_usage["empty_pages"] = list(doc_text.empty_pages)
+            if doc_text.warnings:
+                merged_usage["text_warnings"] = list(doc_text.warnings)
+
+        extra_issues: list[dict[str, Any]] = []
+        if doc_text is not None:
+            for warn_msg in doc_text.warnings:
+                extra_issues.append(
+                    {
+                        "severity": "warning",
+                        "code": "PDF_TEXT_WARNING",
+                        "message": warn_msg,
+                        "path": "document",
+                    }
+                )
+        if usage.get("partial_extraction"):
+            for fc in usage.get("failed_chunks", []):
+                extra_issues.append(
+                    {
+                        "severity": "error",
+                        "code": "PARTIAL_CHUNK_FAILURE",
+                        "message": (
+                            f"Pages {fc['page_start']}-{fc['page_end']} could not be extracted "
+                            f"({fc['error_code']}). Please review carefully and add any missing "
+                            "subjects or topics before confirming."
+                        ),
+                        "path": f"pages.{fc['page_start']}-{fc['page_end']}",
+                    }
+                )
+
         run.llm_model = str(usage.get("model", ""))
-        run.token_usage_json = usage
+        run.token_usage_json = merged_usage
         run.raw_json_output = extracted.model_dump(mode="json")
         run.validated_json_output = report.validated_payload.model_dump(mode="json")
         run.duplicate_warnings_json = report.duplicate_warnings
-        run.validation_issues_json = report.validation_issues + [
-            {
-                "severity": "info",
-                "code": "LOW_CONFIDENCE_ITEM",
-                "message": f"Low confidence ({item['confidence']:.2f}): {item['label']}",
-                "path": item["kind"],
-            }
-            for item in report.low_confidence_items
-        ]
-        run.status = report.status
+        run.validation_issues_json = (
+            report.validation_issues
+            + extra_issues
+            + [
+                {
+                    "severity": "info",
+                    "code": "LOW_CONFIDENCE_ITEM",
+                    "message": f"Low confidence ({item['confidence']:.2f}): {item['label']}",
+                    "path": item["kind"],
+                }
+                for item in report.low_confidence_items
+            ]
+        )
+        has_incomplete = bool(usage.get("partial_extraction")) or bool(
+            doc_text.ocr_failed_pages if doc_text is not None else False
+        )
+        run.status = "partial" if has_incomplete else report.status
         run.completed_at = datetime.now(UTC)
 
         upload.latest_run_id = run.id
@@ -378,6 +491,8 @@ def execute_extraction_job(db: Session, *, job: BackgroundJob) -> None:
     finally:
         if tmp_path is not None and tmp_path.exists():
             tmp_path.unlink()
+        if tmp_text_path is not None and tmp_text_path.exists():
+            tmp_text_path.unlink()
 
 
 def list_user_uploads(db: Session, *, user: User) -> list[SyllabusUpload]:
@@ -489,9 +604,16 @@ def save_draft_edits(
 
     report = validate_extracted_syllabus(payload)
     # Preserve run.raw_json_output untouched so original AI output stays auditable!
+    # Also preserve source PDF/chunk warnings so incomplete-extraction notices stay visible.
+    preserved_source_issues = [
+        item
+        for item in (run.validation_issues_json or [])
+        if isinstance(item, dict)
+        and item.get("code") in {"PDF_TEXT_WARNING", "PARTIAL_CHUNK_FAILURE"}
+    ]
     run.validated_json_output = report.validated_payload.model_dump(mode="json")
     run.duplicate_warnings_json = report.duplicate_warnings
-    run.validation_issues_json = report.validation_issues
+    run.validation_issues_json = report.validation_issues + preserved_source_issues
     upload.status = "needs_review"
     db.commit()
     db.refresh(run)

@@ -12,6 +12,10 @@ export const resourceApi = {
 
   getSubjectBooks: (subjectId) =>
     apiClient.get(`/subjects/${subjectId}/books`).then((r) => r.data),
+  refreshSubjectBooks: (subjectId, maxResults = 6) =>
+    apiClient
+      .post(`/subjects/${subjectId}/books/refresh`, {}, { params: { max_results: maxResults } })
+      .then((r) => r.data),
   searchBooks: (q, maxResults = 10) =>
     apiClient.get('/books/search', { params: { q, max_results: maxResults } }).then((r) => r.data),
   enrichBook: (resourceId) => apiClient.post(`/books/${resourceId}/enrich`, {}).then((r) => r.data),

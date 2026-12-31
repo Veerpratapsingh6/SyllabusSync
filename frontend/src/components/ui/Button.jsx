@@ -2,19 +2,19 @@ import { Loader2 } from 'lucide-react';
 
 const VARIANTS = {
   primary:
-    'bg-electric text-obsidian font-semibold shadow-glow-violet hover:bg-electric-hover active:scale-[0.99]',
+    'bg-black text-white font-medium hover:bg-[#333333] active:scale-[0.985]',
   lime:
-    'bg-lime text-obsidian font-semibold shadow-glow-lime hover:bg-lime-hover active:scale-[0.99]',
+    'bg-black text-white font-medium hover:bg-[#333333] active:scale-[0.985]',
   ivory:
-    'bg-ivory text-obsidian font-semibold hover:bg-ivory-dim active:scale-[0.99]',
+    'bg-black text-white font-medium hover:bg-[#333333] active:scale-[0.985]',
   secondary:
-    'border border-electric/40 bg-electric/15 text-electric-soft hover:bg-electric/25 hover:text-ivory',
+    'border border-[#D4D4D4] bg-[#F7F7F7] text-[#111111] hover:bg-[#ECECEC] active:scale-[0.985]',
   outline:
-    'border border-line-strong bg-surface/80 text-ivory hover:border-electric/60 hover:bg-elevated hover:text-ivory',
+    'border border-[#E5E5E5] bg-white text-[#111111] hover:border-[#999999] hover:bg-[#F7F7F7] active:scale-[0.985]',
   ghost:
-    'text-muted hover:bg-elevated hover:text-ivory',
+    'text-[#666666] hover:bg-[#F2F2F2] hover:text-[#111111]',
   danger:
-    'border border-rose-400/40 bg-rose-950/45 text-rose-200 hover:border-rose-400/70 hover:bg-rose-900/50',
+    'border border-red-200 bg-red-50 text-red-700 hover:border-red-300 hover:bg-red-100 active:scale-[0.985]',
 };
 
 const SIZES = {
@@ -37,7 +37,7 @@ export function Button({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl font-medium transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none ${VARIANTS[variant] || VARIANTS.primary} ${SIZES[size] || SIZES.md} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${VARIANTS[variant] || VARIANTS.primary} ${SIZES[size] || SIZES.md} ${className}`}
       {...props}
     >
       {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

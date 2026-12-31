@@ -167,10 +167,10 @@ export function StudentProfilePage() {
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-10 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-electric-soft">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#444444]">
               Settings
             </p>
-            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-ivory sm:text-3xl">
+            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
               Account &amp; Profile
             </h1>
             <p className="mt-1 text-sm text-muted">
@@ -197,7 +197,7 @@ export function StudentProfilePage() {
           <Alert variant="info">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2">
-                <Mail className="h-4 w-4 text-electric-soft" aria-hidden="true" />
+                <Mail className="h-4 w-4 text-[#444444]" aria-hidden="true" />
                 Verify <strong>{user?.email}</strong> to keep account recovery enabled.
               </span>
               <Button
@@ -213,7 +213,7 @@ export function StudentProfilePage() {
         )}
 
         <Card>
-          <h2 className="font-display text-lg font-bold text-ivory">Personal Information</h2>
+          <h2 className="font-display text-lg font-bold text-[#111111]">Personal Information</h2>
           <p className="mt-1 text-xs text-muted">Signed in as {user?.email}</p>
           <form onSubmit={handleSaveProfile} className="mt-5 grid gap-4 sm:grid-cols-2">
             <Input
@@ -255,8 +255,8 @@ export function StudentProfilePage() {
 
         <Card>
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-electric-soft" aria-hidden="true" />
-            <h2 className="font-display text-lg font-bold text-ivory">Change Password</h2>
+            <KeyRound className="h-4 w-4 text-[#444444]" aria-hidden="true" />
+            <h2 className="font-display text-lg font-bold text-[#111111]">Change Password</h2>
           </div>
           {pwError && (
             <Alert variant="error" className="mt-4">
@@ -302,7 +302,7 @@ export function StudentProfilePage() {
         </Card>
 
         <Card>
-          <h2 className="font-display text-lg font-bold text-ivory">Privacy &amp; Sessions</h2>
+          <h2 className="font-display text-lg font-bold text-[#111111]">Privacy &amp; Sessions</h2>
           <p className="mt-1 text-sm text-muted">
             Export a JSON copy of your profile, study plans, bookmarks, and activity, or sign out
             across all devices.
@@ -319,8 +319,8 @@ export function StudentProfilePage() {
           </div>
         </Card>
 
-        <Card className="border-rose-400/35 bg-rose-950/15">
-          <h2 className="font-display text-lg font-bold text-rose-200">Delete Account</h2>
+        <Card className="border-[#D4D4D4] bg-surface">
+          <h2 className="font-display text-lg font-bold text-[#111111]">Delete Account</h2>
           <p className="mt-1 text-sm text-muted">
             Deactivates your login and anonymizes your personal details. Shared academic records
             and immutable audit logs are preserved.

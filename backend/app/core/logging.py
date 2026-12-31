@@ -43,3 +43,6 @@ def configure_logging(level: str = "INFO") -> None:
     handler.setFormatter(JsonFormatter())
     root.handlers.clear()
     root.addHandler(handler)
+    # Prevent httpx/httpcore INFO logs from emitting query parameters containing API keys.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)

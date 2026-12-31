@@ -4,30 +4,31 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Official SyllabusSync Design System: Obsidian + Electric Violet + Neon Lime + Warm Ivory
-        obsidian: '#111116',
-        surface: '#16161E',
-        card: '#1C1C26',
-        elevated: '#242432',
-        line: '#2B2B3B',
-        'line-strong': '#3D3D54',
+        // SyllabusSync Light Theme Design System (White & Black Minimalistic SaaS)
+        obsidian: '#FFFFFF', // Main page background
+        surface: '#F7F7F7', // Secondary background
+        card: '#FFFFFF', // Cards and surfaces
+        elevated: '#F0F0F0', // Subtle raised / hover surface
+        line: '#E5E5E5', // Borders and dividers
+        'line-strong': '#CCCCCC', // Stronger interactive borders
+        // Primary action & highlight tokens mapped to crisp Black
         electric: {
-          DEFAULT: '#9673FF',
-          hover: '#AA8BFF',
-          soft: '#BFA9FF',
-          deep: '#6A47E5',
+          DEFAULT: '#000000',
+          hover: '#333333',
+          soft: '#444444',
+          deep: '#1A1A1A',
         },
         lime: {
-          DEFAULT: '#C4F36B',
-          hover: '#D2F884',
-          soft: '#DCFA9E',
-          deep: '#98C446',
+          DEFAULT: '#000000',
+          hover: '#333333',
+          soft: '#444444',
+          deep: '#1A1A1A',
         },
         ivory: {
-          DEFAULT: '#F4F0E8',
-          dim: '#DCD6CA',
+          DEFAULT: '#111111', // Primary text
+          dim: '#666666', // Secondary text
         },
-        muted: '#ACA8A0',
+        muted: '#767676', // Accessible muted text (>= 4.5:1 on white)
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
@@ -35,13 +36,11 @@ export default {
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
-        card: '0 8px 30px rgba(0, 0, 0, 0.35)',
-        'card-hover': '0 14px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(150, 115, 255, 0.22)',
-        'glow-violet': '0 0 28px rgba(150, 115, 255, 0.28)',
-        'glow-lime': '0 0 24px rgba(196, 243, 107, 0.22)',
+        card: '0 1px 2px rgba(0, 0, 0, 0.04)',
+        'card-hover': '0 6px 20px rgba(0, 0, 0, 0.07)',
       },
       borderRadius: {
-        '2xl': '1rem',
+        '2xl': '0.875rem',
       },
     },
   },

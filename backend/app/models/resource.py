@@ -69,6 +69,10 @@ class Resource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "'rejected', 'broken')",
             name="ck_resources_verification_status",
         ),
+        CheckConstraint(
+            "availability_status IN ('unchecked', 'available', 'unavailable', 'unverified')",
+            name="ck_resources_availability_status",
+        ),
         CheckConstraint("url ~* '^https?://'", name="ck_resources_url_scheme"),
         CheckConstraint(
             "duration_seconds IS NULL OR duration_seconds >= 0",
@@ -145,6 +149,10 @@ class Resource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_http_status: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    availability_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'unchecked'")
+    )
+    availability_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

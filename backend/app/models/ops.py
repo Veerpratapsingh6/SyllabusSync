@@ -32,7 +32,8 @@ class BackgroundJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "job_type IN ('verify_and_extract_syllabus', 'discover_resources', "
             "'sync_playlist', 'embed_entities', 'analyze_coverage', "
-            "'enrich_book', 'check_resource_links')",
+            "'enrich_book', 'check_resource_links', "
+            "'generate_subject_resources', 'discover_supplementary_resources')",
             name="ck_background_jobs_type",
         ),
         CheckConstraint(
@@ -100,8 +101,8 @@ class ApiQuotaUsage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("provider", "usage_date", name="uq_api_quota_provider_date"),
         CheckConstraint(
-            "provider IN ('youtube_search', 'youtube_general', 'gemini_llm', "
-            "'gemini_embed', 'google_books')",
+            "provider IN ('youtube_pool', 'youtube_search', 'youtube_general', "
+            "'gemini_llm', 'gemini_embed', 'google_books')",
             name="ck_api_quota_provider",
         ),
         CheckConstraint("units_used >= 0", name="ck_api_quota_units_nonneg"),

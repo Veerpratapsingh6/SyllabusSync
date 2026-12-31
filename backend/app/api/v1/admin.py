@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlalchemy import desc, func, select, update
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.core.exceptions import AppError
 from app.database import get_db
 from app.dependencies import get_client_ip, require_roles, verify_origin_allowed
@@ -71,8 +72,9 @@ from app.schemas.community import (
     SubmissionOut,
     SubmissionReviewRequest,
 )
+from app.schemas.learning_path import QuotaSnapshotItemOut
 from app.schemas.resource import NptelImportReportOut
-from app.services import academic_service, community_service
+from app.services import academic_service, community_service, quota_service
 from app.services.audit_log_service import record_admin_action
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -85,6 +87,26 @@ def get_stats(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> AdminStatsOut:
     return AdminStatsOut(**academic_service.get_admin_stats(db))
+
+
+@router.get("/quota-usage", response_model=list[QuotaSnapshotItemOut])
+def get_quota_usage(
+    _admin: User = Depends(_require_admin),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> list[QuotaSnapshotItemOut]:
+    settings = get_settings()
+    providers = [
+        ("youtube_pool", settings.youtube_daily_quota_limit),
+        ("gemini_llm", settings.gemini_daily_request_limit),
+        ("gemini_embed", settings.gemini_embed_daily_limit),
+        ("google_books", 1000),
+    ]
+    return [
+        QuotaSnapshotItemOut(
+            **quota_service.get_quota_snapshot(db, provider=prov, hard_limit=limit)
+        )
+        for prov, limit in providers
+    ]
 
 
 @router.get("/activity-logs", response_model=PaginatedResponse[AdminActivityLogOut])
@@ -1052,6 +1074,7 @@ def admin_review_submission(
 @router.get("/users", response_model=PaginatedResponse[AdminUserOut])
 def admin_list_users(
     role: str | None = None,
+    is_active: bool | None = None,
     q: str | None = Query(default=None, max_length=160),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -1061,6 +1084,8 @@ def admin_list_users(
     stmt = select(User)
     if role:
         stmt = stmt.where(User.role == role)
+    if is_active is not None:
+        stmt = stmt.where(User.is_active.is_(is_active))
     if q and q.strip():
         pat = f"%{q.strip()}%"
         stmt = stmt.where(User.email.ilike(pat) | User.full_name.ilike(pat))
@@ -1095,12 +1120,19 @@ def admin_update_user_role(
     target = db.get(User, user_id)
     if target is None:
         raise AppError(code="NOT_FOUND", message="User not found.", status_code=404)
-    if target.id == admin.id and (payload.role != "admin" or payload.is_active is False):
-        raise AppError(
-            code="SELF_DEMOTION_FORBIDDEN",
-            message="Administrators cannot demote or deactivate their own account.",
-            status_code=400,
-        )
+    if target.id == admin.id:
+        if payload.is_active is False:
+            raise AppError(
+                code="SELF_DEACTIVATION_FORBIDDEN",
+                message="Administrators cannot deactivate their own account.",
+                status_code=400,
+            )
+        if payload.role != target.role:
+            raise AppError(
+                code="SELF_ROLE_CHANGE_FORBIDDEN",
+                message="Administrators cannot change their own role.",
+                status_code=400,
+            )
     before = {"role": target.role, "is_active": target.is_active}
     was_active = target.is_active
     target.role = payload.role

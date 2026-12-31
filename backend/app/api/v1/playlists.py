@@ -145,6 +145,7 @@ def compare_playlists(
         subject_id=payload.subject_id,
         playlist_resource_ids=payload.playlist_resource_ids,
         user=user,
+        preferred_language=payload.preferred_language,
         language_filter=payload.language_filter,
         cost_filter=payload.cost_filter,
     )
@@ -187,9 +188,7 @@ def delete_saved_comparison(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> None:
     verify_origin_allowed(request)
-    playlist_comparison_service.delete_saved_comparison(
-        db, user=user, comparison_id=comparison_id
-    )
+    playlist_comparison_service.delete_saved_comparison(db, user=user, comparison_id=comparison_id)
 
 
 @router.get("/resources/{resource_id}/evaluation", response_model=ResourceEvaluationOut)

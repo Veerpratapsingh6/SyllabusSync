@@ -8,7 +8,7 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
@@ -45,7 +45,7 @@ ALLOWED_ORIGIN = "http://localhost:5173"
 
 
 def _make_digital_pdf(text: str, *, width: float = 595, height: float = 842) -> bytes:
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=width, height=height)
     page.insert_text((50, 80), text, fontsize=12)
     data = doc.tobytes()
@@ -64,7 +64,7 @@ def _make_scanned_pdf(text: str) -> bytes:
     draw.text((40, 100), text, fill="black", font=font)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page(width=600, height=200)
     page.insert_image(page.rect, stream=buf.getvalue())
     data = doc.tobytes()
@@ -244,6 +244,7 @@ def test_durable_job_queue_dedup_retry_stale_recovery_and_cancel(db: Session) ->
         job_type="verify_and_extract_syllabus",
         payload={"upload_id": "up-123"},
         requested_by_user_id=user.id,
+        priority=10_000,
         max_attempts=2,
         dedup_key="upload_id",
         dedup_value="up-123",
@@ -253,6 +254,7 @@ def test_durable_job_queue_dedup_retry_stale_recovery_and_cancel(db: Session) ->
         job_type="verify_and_extract_syllabus",
         payload={"upload_id": "up-123"},
         requested_by_user_id=user.id,
+        priority=10_000,
         dedup_key="upload_id",
         dedup_value="up-123",
     )

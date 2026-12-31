@@ -39,27 +39,27 @@ export function ToastProvider({ children }) {
             t.variant === 'success' ? CheckCircle2 : t.variant === 'error' ? AlertCircle : Info;
           const borderClass =
             t.variant === 'success'
-              ? 'border-lime/45'
+              ? 'border-emerald-200'
               : t.variant === 'error'
-                ? 'border-rose-400/45'
-                : 'border-electric/40';
+                ? 'border-red-200'
+                : 'border-[#E5E5E5]';
           const iconColor =
             t.variant === 'success'
-              ? 'text-lime'
+              ? 'text-emerald-700'
               : t.variant === 'error'
-                ? 'text-rose-300'
-                : 'text-electric-soft';
+                ? 'text-red-700'
+                : 'text-[#666666]';
           return (
             <div
               key={t.id}
-              className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border ${borderClass} bg-card/95 p-3.5 text-sm text-ivory shadow-card-hover backdrop-blur-md`}
+              className={`pointer-events-auto flex items-start gap-2.5 rounded-lg border ${borderClass} bg-white p-3.5 text-sm text-[#111111] shadow-lg`}
             >
               <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconColor}`} aria-hidden="true" />
               <p className="flex-1 leading-snug">{t.message}</p>
               <button
                 type="button"
                 onClick={() => removeToast(t.id)}
-                className="text-muted transition-colors hover:text-ivory"
+                className="text-[#999999] transition-colors hover:text-[#111111]"
                 aria-label="Dismiss notification"
               >
                 <X className="h-4 w-4" />

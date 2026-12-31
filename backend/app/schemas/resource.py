@@ -125,12 +125,40 @@ class SubjectTextbookOut(BaseModel):
     linked_resource: ResourceOut | None = None
 
 
+class RecommendedBookOut(BaseModel):
+    resource_id: uuid.UUID | None = None
+    external_provider: str
+    external_id: str | None = None
+    title: str
+    author_or_instructor: str | None = None
+    publisher: str | None = None
+    publication_year: int | None = None
+    edition: str | None = None
+    isbn_10: str | None = None
+    isbn_13: str | None = None
+    description: str | None = None
+    url: str
+    preview_url: str | None = None
+    info_url: str | None = None
+    thumbnail_url: str | None = None
+    language: str = "en"
+    cost_type: str = "library_only"
+    legal_link_type: str = "unverified"
+    metadata_source: str
+    metadata_completeness: Literal["complete", "partial", "minimal"] = "partial"
+    relevance_scope: Literal["syllabus_prescribed", "subject_relevant"] = "subject_relevant"
+    relevance_note: str
+    is_chapter_mapping_verified: bool = False
+
+
 class SubjectBooksResponse(BaseModel):
     subject_id: uuid.UUID
     subject_code: str
     subject_title: str
     syllabus_textbooks: list[SubjectTextbookOut]
     supplementary_books: list[ResourceOut]
+    recommended_books: list[RecommendedBookOut] = Field(default_factory=list)
+    notices: list[str] = Field(default_factory=list)
 
 
 class NptelImportReportOut(BaseModel):

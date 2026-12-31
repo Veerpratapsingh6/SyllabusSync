@@ -13,6 +13,7 @@ import { syllabusApi } from '../api/syllabusApi.js';
 import { useJobPolling } from '../hooks/useJobPolling.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { PublicLayout } from '../layouts/PublicLayout.jsx';
+import { MultiSubjectSelector } from '../components/syllabus/MultiSubjectSelector.jsx';
 import { Button } from '../components/ui/Button.jsx';
 import { Card } from '../components/ui/Card.jsx';
 import { Alert, Badge, Skeleton } from '../components/ui/Feedback.jsx';
@@ -64,7 +65,24 @@ export function SyllabusAnalysisPage() {
     loadDetail();
   }, [loadDetail]);
 
-  const job = useJobPolling(activeJobId, handleJobFinished);
+  const handleJobProgress = useCallback(() => {
+    loadDetail();
+  }, [loadDetail]);
+
+  const job = useJobPolling(activeJobId, handleJobFinished, handleJobProgress);
+
+  function getStageLabel(uploadStatus, currentJob) {
+    if (uploadStatus === 'queued' || (currentJob?.status === 'queued' && uploadStatus !== 'extracting' && uploadStatus !== 'ocr_running' && uploadStatus !== 'analyzing')) {
+      return 'Queued — starting worker...';
+    }
+    if (uploadStatus === 'extracting') return 'Extracting PDF...';
+    if (uploadStatus === 'ocr_running') return 'Extracting PDF & running OCR (English + Hindi)...';
+    if (uploadStatus === 'analyzing') return 'Analysing syllabus & identifying subjects...';
+    if (uploadStatus === 'needs_review') return 'Completed — ready for review';
+    if (uploadStatus === 'confirmed') return 'Completed';
+    if (uploadStatus === 'failed') return 'Failed';
+    return 'Processing syllabus...';
+  }
 
   async function handleRetry() {
     setBusy(true);
@@ -114,6 +132,23 @@ export function SyllabusAnalysisPage() {
     }
   }
 
+  function updateSubjectField(si, subi, field, value) {
+    setDraft((prev) => {
+      const next = structuredClone(prev);
+      next.semesters[si].subjects[subi][field] =
+        field === 'credits' ? Number(value) || 0 : value;
+      return next;
+    });
+  }
+
+  function updateUnitTitle(si, subi, ui, value) {
+    setDraft((prev) => {
+      const next = structuredClone(prev);
+      next.semesters[si].subjects[subi].units[ui].title = value;
+      return next;
+    });
+  }
+
   function updateTopicTitle(si, subi, ui, ti, value) {
     setDraft((prev) => {
       const next = structuredClone(prev);
@@ -145,16 +180,23 @@ export function SyllabusAnalysisPage() {
   }
 
   const latestRun = detail?.runs?.[0];
+  const runUsage = latestRun?.token_usage_json || {};
+  const isPartialRun =
+    latestRun?.status === 'partial' ||
+    Boolean(runUsage.partial_extraction) ||
+    (Array.isArray(runUsage.ocr_failed_pages) && runUsage.ocr_failed_pages.length > 0);
+  const resolvedSyllabusVersionId =
+    confirmedResult?.syllabus_version_id || detail?.target_syllabus_version_id || null;
 
   return (
     <PublicLayout>
       <div className="mx-auto max-w-5xl space-y-6 px-4 py-10 sm:px-6">
         <Link
           to="/syllabi"
-          className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-electric-soft"
+          className="inline-flex items-center gap-1.5 text-sm text-[#666666] transition-colors hover:text-[#111111]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Back to Syllabus Uploads
+          Back to Syllabus
         </Link>
 
         {loading && <Skeleton className="h-48" />}
@@ -162,10 +204,10 @@ export function SyllabusAnalysisPage() {
 
         {!loading && detail && (
           <>
-            <Card className="border-electric/30">
+            <Card className="border-line">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0">
-                  <h1 className="break-words font-display text-xl font-bold text-ivory sm:text-2xl">
+                  <h1 className="break-words font-display text-xl font-bold text-[#111111] sm:text-2xl">
                     {detail.original_filename}
                   </h1>
                   <div className="mt-2.5 flex flex-wrap gap-2">
@@ -198,15 +240,32 @@ export function SyllabusAnalysisPage() {
               </div>
 
               {(activeJobId || (job && ['queued', 'running'].includes(job.status))) && (
-                <div className="mt-5 space-y-2 rounded-xl border border-line bg-surface p-4">
-                  <div className="flex justify-between text-xs text-muted">
-                    <span>Processing syllabus ({job?.status || 'queued'})...</span>
-                    <span className="font-semibold text-lime">{job?.progress_percent ?? 0}%</span>
+                <div className="mt-5 space-y-2 rounded-lg border border-[#E5E5E5] bg-[#F7F7F7] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#666666]">
+                    <span className="font-medium text-[#111111]">
+                      {getStageLabel(detail.status, job)}
+                    </span>
+                    {typeof job?.progress_percent === 'number' && job.progress_percent > 0 && (
+                      <span className="font-semibold text-[#111111]">{job.progress_percent}%</span>
+                    )}
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-card">
+                  <div
+                    role="progressbar"
+                    aria-label="Syllabus processing progress"
+                    aria-valuenow={job?.progress_percent ?? 0}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-2 w-full overflow-hidden rounded-full bg-[#E5E5E5]"
+                  >
                     <div
-                      className="h-full rounded-full bg-lime transition-all"
-                      style={{ width: `${job?.progress_percent ?? 5}%` }}
+                      className={`h-full rounded-full bg-black transition-all duration-300 ${
+                        (job?.progress_percent ?? 0) === 0 ? 'w-1/6 animate-pulse' : ''
+                      }`}
+                      style={
+                        (job?.progress_percent ?? 0) > 0
+                          ? { width: `${job.progress_percent}%` }
+                          : undefined
+                      }
                     />
                   </div>
                 </div>
@@ -229,40 +288,90 @@ export function SyllabusAnalysisPage() {
             </Card>
 
             {latestRun && (
-              <div className="grid gap-4 md:grid-cols-2">
-                <Card>
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="h-4 w-4 text-electric-soft" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-ivory">
-                      Validation &amp; Confidence Notices
-                    </h2>
-                  </div>
-                  {(latestRun.validation_issues_json || []).length === 0 ? (
-                    <p className="mt-2 text-xs text-muted">No structural warnings flagged.</p>
-                  ) : (
-                    <ul className="mt-3 space-y-1.5 text-xs text-muted">
-                      {latestRun.validation_issues_json.slice(0, 8).map((iss, idx) => (
-                        <li key={idx}>• {iss.message}</li>
-                      ))}
-                    </ul>
-                  )}
-                </Card>
+              <div className="space-y-4">
+                {isPartialRun && (
+                  <Alert variant="error">
+                    <strong>Incomplete extraction warning:</strong> Some pages or sections could
+                    not be fully extracted
+                    {runUsage.chunks_failed
+                      ? ` (${runUsage.chunks_failed} of ${runUsage.chunks_total} chunk(s) failed)`
+                      : ''}
+                    {Array.isArray(runUsage.ocr_failed_pages) && runUsage.ocr_failed_pages.length
+                      ? ` • OCR failed on page(s): ${runUsage.ocr_failed_pages.join(', ')}`
+                      : ''}
+                    . Please inspect the draft below and add any missing subjects or topics before
+                    confirming.
+                  </Alert>
+                )}
 
-                <Card>
-                  <h2 className="text-sm font-semibold text-ivory">Duplicate Warnings</h2>
-                  {(latestRun.duplicate_warnings_json || []).length === 0 ? (
-                    <p className="mt-2 text-xs text-muted">No duplicate topics detected.</p>
-                  ) : (
-                    <ul className="mt-3 space-y-1.5 text-xs text-muted">
-                      {latestRun.duplicate_warnings_json.slice(0, 8).map((dup, idx) => (
-                        <li key={idx}>
-                          • {dup.kind}: {dup.topic_a || dup.code}
-                          {dup.topic_b ? ` ↔ ${dup.topic_b}` : ''}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Card>
+                {runUsage.chunks_total && (
+                  <div className="flex flex-wrap gap-2">
+                    <Badge variant="neutral">
+                      Chunks: {runUsage.chunks_succeeded ?? runUsage.chunks_total}/
+                      {runUsage.chunks_total}
+                    </Badge>
+                    {Array.isArray(runUsage.pages_covered) && runUsage.pages_covered.length > 0 && (
+                      <Badge variant="neutral">
+                        Pages analyzed: {runUsage.pages_covered.length}
+                      </Badge>
+                    )}
+                    {Array.isArray(runUsage.empty_pages) && runUsage.empty_pages.length > 0 && (
+                      <Badge variant="dashed">
+                        Empty page(s): {runUsage.empty_pages.length}
+                      </Badge>
+                    )}
+                    {runUsage.truncated === false && (
+                      <Badge variant="lime">No silent truncation</Badge>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Card>
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 text-[#444444]" aria-hidden="true" />
+                      <h2 className="text-sm font-semibold text-[#111111]">
+                        Validation &amp; Confidence Notices
+                      </h2>
+                    </div>
+                    {(latestRun.validation_issues_json || []).length === 0 ? (
+                      <p className="mt-2 text-xs text-muted">No structural warnings flagged.</p>
+                    ) : (
+                      <ul className="mt-3 space-y-1.5 text-xs text-muted">
+                        {latestRun.validation_issues_json.slice(0, 12).map((iss, idx) => (
+                          <li
+                            key={idx}
+                            className={
+                              iss.severity === 'error'
+                                ? 'text-[#111111]'
+                                : iss.severity === 'warning'
+                                  ? 'text-[#555555]'
+                                  : ''
+                            }
+                          >
+                            • {iss.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Card>
+
+                  <Card>
+                    <h2 className="text-sm font-semibold text-[#111111]">Duplicate Warnings</h2>
+                    {(latestRun.duplicate_warnings_json || []).length === 0 ? (
+                      <p className="mt-2 text-xs text-muted">No duplicate topics detected.</p>
+                    ) : (
+                      <ul className="mt-3 space-y-1.5 text-xs text-muted">
+                        {latestRun.duplicate_warnings_json.slice(0, 12).map((dup, idx) => (
+                          <li key={idx}>
+                            • {dup.kind}: {dup.topic_a || dup.code}
+                            {dup.topic_b ? ` ↔ ${dup.topic_b}` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Card>
+                </div>
               </div>
             )}
 
@@ -270,7 +379,7 @@ export function SyllabusAnalysisPage() {
               <Card className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-bold text-ivory">
+                    <h2 className="font-display text-lg font-bold text-[#111111]">
                       Review &amp; Edit Extracted Syllabus
                     </h2>
                     <p className="text-xs text-muted">
@@ -288,17 +397,48 @@ export function SyllabusAnalysisPage() {
 
                 {draft.semesters.map((sem, si) => (
                   <div key={si} className="space-y-4 rounded-2xl border border-line bg-surface p-4">
-                    <h3 className="text-sm font-semibold text-lime">{sem.label}</h3>
+                    <h3 className="text-sm font-semibold text-[#111111]">{sem.label}</h3>
                     {sem.subjects.map((subj, subi) => (
                       <div
                         key={subi}
                         className="space-y-3 rounded-xl border border-line bg-card p-4"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-sm font-semibold text-ivory">
-                            {subj.code}: {subj.title} ({subj.credits} credits)
-                          </p>
-                          <Badge variant="dashed">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[120px_1fr_90px]">
+                            <input
+                              type="text"
+                              disabled={detail.status === 'confirmed'}
+                              aria-label="Subject code"
+                              value={subj.code}
+                              onChange={(e) =>
+                                updateSubjectField(si, subi, 'code', e.target.value)
+                              }
+                              className="rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs font-semibold text-[#444444] focus:border-black focus:outline-none disabled:opacity-60"
+                            />
+                            <input
+                              type="text"
+                              disabled={detail.status === 'confirmed'}
+                              aria-label="Subject title"
+                              value={subj.title}
+                              onChange={(e) =>
+                                updateSubjectField(si, subi, 'title', e.target.value)
+                              }
+                              className="min-w-0 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-sm font-semibold text-[#111111] focus:border-black focus:outline-none disabled:opacity-60"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              disabled={detail.status === 'confirmed'}
+                              aria-label="Subject credits"
+                              value={subj.credits}
+                              onChange={(e) =>
+                                updateSubjectField(si, subi, 'credits', e.target.value)
+                              }
+                              className="rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-[#111111] focus:border-black focus:outline-none disabled:opacity-60"
+                            />
+                          </div>
+                          <Badge variant="dashed" className="shrink-0 self-start sm:self-auto">
                             AI conf: {Math.round((subj.confidence ?? 0) * 100)}%
                           </Badge>
                         </div>
@@ -306,9 +446,21 @@ export function SyllabusAnalysisPage() {
                         {subj.units.map((unit, ui) => (
                           <div key={ui} className="space-y-2 border-t border-line pt-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="text-xs font-semibold text-ivory-dim">
-                                Unit {unit.unit_number}: {unit.title}
-                              </p>
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <span className="shrink-0 text-xs font-semibold text-[#555555]">
+                                  Unit {unit.unit_number}:
+                                </span>
+                                <input
+                                  type="text"
+                                  disabled={detail.status === 'confirmed'}
+                                  aria-label={`Unit ${unit.unit_number} title`}
+                                  value={unit.title}
+                                  onChange={(e) =>
+                                    updateUnitTitle(si, subi, ui, e.target.value)
+                                  }
+                                  className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-xs font-medium text-[#555555] focus:border-black focus:outline-none disabled:opacity-60"
+                                />
+                              </div>
                               {detail.status !== 'confirmed' && (
                                 <Button
                                   variant="ghost"
@@ -330,7 +482,7 @@ export function SyllabusAnalysisPage() {
                                     onChange={(e) =>
                                       updateTopicTitle(si, subi, ui, ti, e.target.value)
                                     }
-                                    className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs text-ivory focus:border-electric focus:outline-none disabled:opacity-60"
+                                    className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs text-[#111111] focus:border-black focus:outline-none disabled:opacity-60"
                                   />
                                   <Badge variant="neutral">
                                     {Math.round((topic.confidence ?? 0) * 100)}%
@@ -339,7 +491,7 @@ export function SyllabusAnalysisPage() {
                                     <button
                                       type="button"
                                       onClick={() => removeTopic(si, subi, ui, ti)}
-                                      className="p-1 text-muted hover:text-rose-300"
+                                      className="p-1 text-muted hover:text-[#111111]"
                                       aria-label="Remove topic"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
@@ -356,7 +508,7 @@ export function SyllabusAnalysisPage() {
                 ))}
 
                 {detail.status !== 'confirmed' && (
-                  <div className="grid gap-4 rounded-2xl border border-lime/35 bg-lime/5 p-5 sm:grid-cols-3">
+                  <div className="grid gap-4 rounded-2xl border border-line-strong bg-surface p-5 sm:grid-cols-3">
                     <Input
                       id="confirm-label"
                       label="Syllabus version label"
@@ -395,6 +547,10 @@ export function SyllabusAnalysisPage() {
                   </div>
                 )}
               </Card>
+            )}
+
+            {detail.status === 'confirmed' && resolvedSyllabusVersionId && (
+              <MultiSubjectSelector syllabusVersionId={resolvedSyllabusVersionId} />
             )}
           </>
         )}

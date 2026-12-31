@@ -8,7 +8,7 @@ export function ProtectedRoute({ children, allowedRoles }) {
 
   if (initializing) {
     return (
-      <div className="min-h-screen bg-obsidian bg-ambient-mesh">
+      <div className="min-h-screen bg-white bg-ambient-mesh">
         <div className="mx-auto max-w-5xl space-y-4 px-4 py-14">
           <Skeleton className="h-9 w-56" />
           <Skeleton className="h-44 w-full" />

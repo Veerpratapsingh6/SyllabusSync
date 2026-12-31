@@ -106,6 +106,7 @@ def compare_playlists(
     subject_id: uuid.UUID,
     playlist_resource_ids: list[uuid.UUID],
     user: User | None = None,
+    preferred_language: str | None = None,
     language_filter: str | None = None,
     cost_filter: str | None = None,
 ) -> dict[str, Any]:
@@ -415,6 +416,35 @@ def compare_playlists(
             else 0.0
         )
         ev_pct = round((st["evidence_backed"] / total_topics) * 100, 1) if total_topics > 0 else 0.0
+        unknown_share = (
+            round((st["unknown_not_verified"] / total_topics) * 100, 1) if total_topics > 0 else 0.0
+        )
+        suppress_pct = total_topics > 0 and unknown_share >= 50.0
+        lang_match: bool | None = None
+        if preferred_language:
+            rl = (res.language or "en").lower()
+            lang_match = (
+                rl in {"en", "hi", "hinglish"}
+                if preferred_language == "both"
+                else (rl in {"hi", "hinglish"} if preferred_language == "hi" else rl == "en")
+            )
+
+        # Explainable comparison score (0..100):
+        # - Weights evidence-backed & human-verified coverage highest (65 pts)
+        # - Language compatibility (15 pts, neutral 10 pts if unspecified)
+        # - Video sync / duration completeness (10 pts)
+        # - Compliant transcript availability (10 pts)
+        # Never uses YouTube view counts as proof of teaching quality.
+        cov_points = (
+            ((st["fully_covered"] + 0.5 * st["partially_covered"]) / total_topics) * 50.0
+            if total_topics > 0
+            else 0.0
+        )
+        human_points = (st["human_verified"] / total_topics) * 15.0 if total_topics > 0 else 0.0
+        lang_points = (15.0 if lang_match else 0.0) if lang_match is not None else 10.0
+        completeness_points = (5.0 if summary["video_count"] > 0 else 0.0) + (
+            5.0 if summary["total_duration_seconds"] is not None else 0.0
+        )
         vid_denom = max(1, summary["video_count"])
         cap_ratio = (
             round(summary["caption_ready_count"] / vid_denom, 2)
@@ -426,6 +456,41 @@ def compare_playlists(
             if summary["video_count"] > 0
             else 0.0
         )
+        tx_points = min(10.0, tx_ratio * 10.0)
+        comp_score = round(
+            cov_points + human_points + lang_points + completeness_points + tx_points, 1
+        )
+        score_explanation = (
+            f"Score {comp_score}/100: Evidence coverage {cov_points:.1f}/50, "
+            f"Human verified {human_points:.1f}/15, "
+            f"Language {lang_points:.0f}/15, "
+            f"Completeness {completeness_points:.0f}/10, "
+            f"Transcripts {tx_points:.1f}/10. "
+            "View counts are excluded from scoring."
+        )
+
+        # Unit-wise coverage breakdown for this playlist
+        unit_cov_map: dict[uuid.UUID, dict[str, Any]] = {}
+        for u in units:
+            unit_cov_map[u.id] = {
+                "unit_id": str(u.id),
+                "unit_number": u.unit_number,
+                "unit_title": u.title,
+                "total_topics": 0,
+                "fully_covered": 0,
+                "partially_covered": 0,
+                "missing": 0,
+                "unknown_not_verified": 0,
+            }
+        for row in topic_matrix:
+            bucket = unit_cov_map.get(row["unit_id"])
+            if bucket is None:
+                continue
+            bucket["total_topics"] += 1
+            cell = next((c for c in row["cells"] if c["playlist_resource_id"] == res.id), None)
+            c_status = cell["effective_coverage_status"] if cell else "unknown_not_verified"
+            bucket[c_status] = bucket.get(c_status, 0) + 1
+
         playlist_scores.append(
             {
                 "playlist_resource_id": res.id,
@@ -445,6 +510,12 @@ def compare_playlists(
                 "missing_count": st["missing"],
                 "unknown_not_verified_count": st["unknown_not_verified"],
                 "coverage_percent": cov_pct,
+                "suppress_coverage_percentage": suppress_pct,
+                "unknown_share_percent": unknown_share,
+                "comparison_score": comp_score,
+                "score_explanation": score_explanation,
+                "language_match": lang_match,
+                "unit_coverage": list(unit_cov_map.values()),
                 "evidence_backed_percent": ev_pct,
                 "human_verified_topic_count": st["human_verified"],
                 "accessibility_caption_ratio": cap_ratio,
@@ -465,6 +536,16 @@ def compare_playlists(
                 ),
             }
         )
+
+    # Sort candidate playlists by explainable comparison_score descending (never by views!)
+    playlist_scores.sort(
+        key=lambda p: (
+            -float(p["comparison_score"]),
+            -int(p["human_verified_topic_count"]),
+            -int(p["fully_covered_count"]),
+            p["title"].lower(),
+        )
+    )
 
     # Greedy Combine Engine: maximize evidence-backed coverage, minimize playlist switches
     combine_plan, combine_summary = _build_combine_plan(
@@ -613,9 +694,7 @@ def create_saved_comparison(
     return row
 
 
-def delete_saved_comparison(
-    db: Session, *, user: User, comparison_id: uuid.UUID
-) -> None:
+def delete_saved_comparison(db: Session, *, user: User, comparison_id: uuid.UUID) -> None:
     row = db.get(SavedPlaylistComparison, comparison_id)
     if row is None:
         raise AppError(code="NOT_FOUND", message="Saved comparison not found.", status_code=404)
@@ -648,9 +727,7 @@ def evaluate_resource(db: Session, *, resource_id: uuid.UUID) -> dict[str, Any]:
     )
 
     mappings = list(
-        db.execute(select(ResourceTopic).where(ResourceTopic.resource_id == res.id))
-        .scalars()
-        .all()
+        db.execute(select(ResourceTopic).where(ResourceTopic.resource_id == res.id)).scalars().all()
     )
     avg_relevance = (
         round(sum(float(m.relevance_score) for m in mappings) / len(mappings), 3)

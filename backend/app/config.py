@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     # External API keys (server-side only; never exposed to frontend)
     gemini_api_key: str = ""
     youtube_api_key: str = ""
+    # Single shared configurable YouTube Data API v3 daily pool (Pacific Time reset).
+    # Legacy youtube_search_daily_limit / youtube_general_daily_limit kept for backward compat.
+    youtube_daily_quota_limit: int = 10000
+    youtube_search_unit_cost: int = 100
+    youtube_read_unit_cost: int = 1
+    youtube_user_daily_limit: int = 2500
     youtube_search_daily_limit: int = 100
     youtube_general_daily_limit: int = 10000
     google_books_api_key: str = ""
@@ -89,6 +95,7 @@ class Settings(BaseSettings):
     ocr_max_page_pixels: int = 16_000_000
     ocr_text_threshold_chars: int = 40
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = ""
     gemini_timeout_seconds: int = 60
     gemini_daily_request_limit: int = 200
     gemini_embed_daily_limit: int = 1500
@@ -97,7 +104,8 @@ class Settings(BaseSettings):
     coverage_min_similarity_partial: float = 0.52
 
     # Background worker
-    worker_poll_seconds: float = 2.0
+    embedded_worker_enabled: bool = True
+    worker_poll_seconds: float = 0.5
     worker_stale_lock_seconds: int = 600
 
     @field_validator("api_v1_prefix")

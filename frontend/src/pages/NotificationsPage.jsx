@@ -56,11 +56,11 @@ export function NotificationsPage() {
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-10 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-electric-soft">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#444444]">
               Inbox
             </p>
-            <h1 className="mt-1 flex items-center gap-2.5 font-display text-2xl font-bold text-ivory sm:text-3xl">
-              <Bell className="h-6 w-6 text-electric-soft" aria-hidden="true" />
+            <h1 className="mt-1 flex items-center gap-2.5 font-display text-2xl font-bold text-[#111111] sm:text-3xl">
+              <Bell className="h-6 w-6 text-[#444444]" aria-hidden="true" />
               Notifications
             </h1>
             <p className="mt-1 text-sm text-muted">
@@ -103,14 +103,14 @@ export function NotificationsPage() {
                 className={`p-5 ${
                   n.is_read
                     ? 'opacity-80'
-                    : 'border-electric/45 bg-gradient-to-r from-electric/10 via-card to-card'
+                    : 'border-line-strong bg-elevated'
                 }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {!n.is_read && <Badge variant="lime">Unread</Badge>}
-                      <p className="text-sm font-semibold text-ivory">{n.title}</p>
+                      <p className="text-sm font-semibold text-[#111111]">{n.title}</p>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-muted">{n.message}</p>
                     <p className="mt-1.5 text-[11px] text-muted">
@@ -121,7 +121,7 @@ export function NotificationsPage() {
                     {n.link_path && (
                       <Link
                         to={n.link_path}
-                        className="text-xs font-semibold text-electric-soft hover:underline"
+                        className="text-xs font-semibold text-[#444444] hover:underline"
                       >
                         View
                       </Link>

@@ -82,8 +82,13 @@ def generate_structured_json(
 ) -> tuple[T, dict[str, object]]:
     """Call Gemini API returning strictly validated Pydantic model + usage metadata."""
     settings = get_settings()
-    model = settings.gemini_model
-    cache_key = _make_cache_key(model, prompt_version, system_prompt, user_prompt)
+    primary_model = settings.gemini_model
+    fallback_model = (settings.gemini_fallback_model or "").strip()
+    models_to_try = [primary_model]
+    if fallback_model and fallback_model != primary_model:
+        models_to_try.append(fallback_model)
+
+    cache_key = _make_cache_key(primary_model, prompt_version, system_prompt, user_prompt)
 
     cached = db.get(ApiCache, cache_key)
     now = datetime.now(UTC)
@@ -91,7 +96,7 @@ def generate_structured_json(
         cached.hit_count += 1
         db.commit()
         validated = output_schema.model_validate(cached.response_json)
-        return validated, {"cached": True, "model": model, "prompt_version": prompt_version}
+        return validated, {"cached": True, "model": primary_model, "prompt_version": prompt_version}
 
     if not settings.gemini_api_key:
         raise AppError(
@@ -115,74 +120,117 @@ def generate_structured_json(
     )
 
     last_error: Exception | None = None
-    active_prompt = user_prompt
+    last_model_used = primary_model
 
-    for attempt in range(max_retries + 1):
-        try:
-            response = client.models.generate_content(
-                model=model,
-                contents=active_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    response_mime_type="application/json",
-                    response_schema=output_schema,
-                    temperature=0.1,
-                ),
-            )
-            raw_text = response.text or ""
-            json_text = _extract_json_text(raw_text)
-            parsed = json.loads(json_text)
-            validated = output_schema.model_validate(parsed)
+    for model_idx, model in enumerate(models_to_try):
+        is_fallback = model_idx > 0
+        # Primary gets full retries; fallback gets 1 concise attempt on transient failures.
+        model_max_retries = 0 if is_fallback else max_retries
+        active_prompt = user_prompt
+        saw_transient_provider_error = False
+        last_model_used = model
 
-            usage_meta = getattr(response, "usage_metadata", None)
-            usage_info: dict[str, object] = {
-                "cached": False,
-                "model": model,
-                "prompt_version": prompt_version,
-                "prompt_tokens": getattr(usage_meta, "prompt_token_count", None),
-                "output_tokens": getattr(usage_meta, "candidates_token_count", None),
-            }
+        for attempt in range(model_max_retries + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=active_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        response_mime_type="application/json",
+                        response_schema=output_schema,
+                        temperature=0.1,
+                    ),
+                )
+                raw_text = response.text or ""
+                json_text = _extract_json_text(raw_text)
+                parsed = json.loads(json_text)
+                validated = output_schema.model_validate(parsed)
 
-            if cached is None:
-                db.add(
-                    ApiCache(
-                        cache_key=cache_key,
-                        provider="gemini",
-                        response_json=validated.model_dump(mode="json"),
-                        expires_at=now + timedelta(hours=cache_ttl_hours),
-                        hit_count=0,
+                usage_meta = getattr(response, "usage_metadata", None)
+                usage_info: dict[str, object] = {
+                    "cached": False,
+                    "model": model,
+                    "used_fallback_model": is_fallback,
+                    "prompt_version": prompt_version,
+                    "prompt_tokens": getattr(usage_meta, "prompt_token_count", None),
+                    "output_tokens": getattr(usage_meta, "candidates_token_count", None),
+                }
+
+                if cached is None:
+                    db.add(
+                        ApiCache(
+                            cache_key=cache_key,
+                            provider="gemini",
+                            response_json=validated.model_dump(mode="json"),
+                            expires_at=now + timedelta(hours=cache_ttl_hours),
+                            hit_count=0,
+                        )
                     )
-                )
-            else:
-                cached.response_json = validated.model_dump(mode="json")
-                cached.expires_at = now + timedelta(hours=cache_ttl_hours)
-            db.commit()
-            return validated, usage_info
+                else:
+                    cached.response_json = validated.model_dump(mode="json")
+                    cached.expires_at = now + timedelta(hours=cache_ttl_hours)
+                db.commit()
+                return validated, usage_info
 
-        except (json.JSONDecodeError, ValidationError) as exc:
-            last_error = exc
-            if attempt < max_retries:
-                active_prompt = (
-                    f"{user_prompt}\n\n"
-                    f"PREVIOUS OUTPUT FAILED SCHEMA VALIDATION: {str(exc)[:400]}\n"
-                    "Return ONLY valid JSON strictly matching the schema. Do not invent content."
-                )
-                continue
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-            err_code = getattr(exc, "code", None)
-            if err_code in {400, 401, 403, 404}:
-                break
-            if attempt < max_retries:
-                sleep_s = (1.5**attempt) + random.uniform(0.1, 0.5)  # noqa: S311
-                time.sleep(sleep_s)
-                continue
+            except (json.JSONDecodeError, ValidationError) as exc:
+                last_error = exc
+                saw_transient_provider_error = False
+                if attempt < model_max_retries:
+                    active_prompt = (
+                        f"{user_prompt}\n\n"
+                        f"PREVIOUS OUTPUT FAILED SCHEMA VALIDATION: {str(exc)[:400]}\n"
+                        "Return ONLY valid JSON strictly matching the schema. "
+                        "Do not invent content."
+                    )
+                    continue
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                err_code = getattr(exc, "code", None)
+                if err_code in {400, 401, 403, 404}:
+                    saw_transient_provider_error = False
+                    break
+                # Distinguish schema/local ValidationError from transient provider failures
+                if (
+                    (isinstance(err_code, int) and err_code in {429, 500, 502, 503, 504})
+                    or isinstance(exc, TimeoutError)
+                    or "timeout" in type(exc).__name__.lower()
+                ):
+                    saw_transient_provider_error = True
+                else:
+                    saw_transient_provider_error = False
+                    break
+                if attempt < model_max_retries:
+                    sleep_s = (1.5**attempt) + random.uniform(0.1, 0.5)  # noqa: S311
+                    time.sleep(sleep_s)
+                    continue
+
+        if (
+            not is_fallback
+            and len(models_to_try) > 1
+            and saw_transient_provider_error
+        ):
+            err_status = getattr(last_error, "code", None)
+            logger.warning(
+                "Gemini primary model unavailable; trying configured fallback model",
+                extra={
+                    "extra_data": {
+                        "primary_model": primary_model,
+                        "fallback_model": fallback_model,
+                        "failure_category": type(last_error).__name__,
+                        "status_code": err_status if isinstance(err_status, int) else None,
+                    }
+                },
+            )
+            continue
+        break
 
     err_status = getattr(last_error, "code", None)
     logger.error(
         "Gemini request failed",
         extra={
             "extra_data": {
+                "model": last_model_used,
                 "error_type": type(last_error).__name__,
                 "status_code": err_status if isinstance(err_status, int) else None,
             }

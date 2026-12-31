@@ -20,7 +20,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.core.exceptions import AppError
 from app.models.academic import Semester, Subject, SyllabusVersion, Topic, Unit
-from app.models.planner import StudyPlan, StudyPlanTask
+from app.models.learning_path import TopicResourceRecommendation, UserSelectedSubject
+from app.models.planner import StudyPlan, StudyPlanSubject, StudyPlanTask, UserProgress
 from app.models.resource import Resource, ResourceTopic
 from app.models.user import User
 from app.schemas.planner import AIStudyTipsOutput
@@ -45,11 +46,7 @@ def _check_syllabus_access(
     sv = db.get(SyllabusVersion, syllabus_version_id)
     if sv is None or sv.is_archived:
         raise AppError(code="NOT_FOUND", message="Syllabus version not found.", status_code=404)
-    if (
-        sv.visibility != "public_official"
-        and user.role != "admin"
-        and sv.owner_user_id != user.id
-    ):
+    if sv.visibility != "public_official" and user.role != "admin" and sv.owner_user_id != user.id:
         raise AppError(code="NOT_FOUND", message="Syllabus version not found.", status_code=404)
     return sv
 
@@ -64,9 +61,40 @@ def _get_owned_plan(db: Session, *, plan_id: uuid.UUID, user: User) -> StudyPlan
 
 
 def _pick_real_recommended_resource(
-    db: Session, *, topic_id: uuid.UUID, preferred_language: str
-) -> uuid.UUID | None:
-    """Return an existing linked resource ID matching language/free priority, or None."""
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    topic_id: uuid.UUID,
+    preferred_language: str,
+) -> dict[str, Any]:
+    """Prefer saved Phase C recommendation (zero quota), else existing ResourceTopic link."""
+    rec = (
+        db.execute(
+            select(TopicResourceRecommendation)
+            .where(
+                TopicResourceRecommendation.user_id == user_id,
+                TopicResourceRecommendation.topic_id == topic_id,
+                TopicResourceRecommendation.preferred_language == preferred_language,
+                TopicResourceRecommendation.resource_id.is_not(None),
+            )
+            .order_by(
+                # primary before supplementary, verified before unverified
+                TopicResourceRecommendation.role.asc(),
+                TopicResourceRecommendation.rank_order.asc(),
+            )
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    if rec is not None and rec.resource_id is not None:
+        return {
+            "resource_id": rec.resource_id,
+            "video_resource_id": rec.video_resource_id,
+            "timestamp_sec": rec.timestamp_start_sec,
+            "role": rec.role,
+        }
+
     rows = db.execute(
         select(Resource, ResourceTopic)
         .join(ResourceTopic, ResourceTopic.resource_id == Resource.id)
@@ -77,23 +105,33 @@ def _pick_real_recommended_resource(
         )
     ).all()
     if not rows:
-        return None
+        return {
+            "resource_id": None,
+            "video_resource_id": None,
+            "timestamp_sec": None,
+            "role": None,
+        }
 
     def _rank(pair: tuple[Resource, ResourceTopic]) -> tuple[int, int, int, float]:
         res, rt = pair
         lang_match = (
-            0
-            if (preferred_language == "both" or res.language == preferred_language)
-            else 1
+            0 if (preferred_language == "both" or res.language == preferred_language) else 1
         )
-        ver_rank = 0 if rt.human_verification_status == "verified" else (
-            1 if res.verification_status == "verified" else 2
+        ver_rank = (
+            0
+            if rt.human_verification_status == "verified"
+            else (1 if res.verification_status == "verified" else 2)
         )
         free_rank = 0 if res.cost_type == "free" else 1
         return (lang_match, ver_rank, free_rank, -float(rt.relevance_score))
 
     rows.sort(key=_rank)
-    return rows[0][0].id
+    return {
+        "resource_id": rows[0][0].id,
+        "video_resource_id": None,
+        "timestamp_sec": None,
+        "role": None,
+    }
 
 
 def _maybe_generate_ai_tips(
@@ -132,23 +170,41 @@ def _maybe_generate_ai_tips(
         return f"unavailable_{exc.code.lower()}", None
 
 
+def _available_study_dates(
+    start_date: date, target_completion_date: date, allowed_days: set[int]
+) -> list[date]:
+    days: list[date] = []
+    cur = start_date
+    while cur <= target_completion_date:
+        if cur.weekday() in allowed_days:
+            days.append(cur)
+        cur += timedelta(days=1)
+    # Fallback safely to start_date if user picked a weekday absent in a very short window
+    return days if days else [start_date]
+
+
 def generate_study_plan(
     db: Session,
     *,
     user: User,
     syllabus_version_id: uuid.UUID,
     subject_id: uuid.UUID | None,
+    subject_ids: list[uuid.UUID] | None = None,
     title: str,
     daily_study_hours: Decimal,
+    hours_mode: str = "daily",
+    weekly_study_hours: Decimal | None = None,
+    study_days_of_week: list[int] | None = None,
     start_date: date,
     target_completion_date: date,
     preferred_language: str,
     difficulty_preference: str,
     priority_subject_ids: list[uuid.UUID],
     include_revision_and_buffer: bool = True,
+    exclude_completed_topics: bool = True,
     use_ai_tips: bool = True,
 ) -> dict[str, Any]:
-    """Generate a real syllabus-backed study plan with optional Gemini coaching tips."""
+    """Generate a real syllabus-backed study plan with multi-subject & weekly support."""
     _check_syllabus_access(db, syllabus_version_id=syllabus_version_id, user=user)
     if target_completion_date < start_date:
         raise AppError(
@@ -158,17 +214,32 @@ def generate_study_plan(
         )
 
     sem_ids = list(
-        db.execute(
-            select(Semester.id).where(Semester.syllabus_version_id == syllabus_version_id)
-        )
+        db.execute(select(Semester.id).where(Semester.syllabus_version_id == syllabus_version_id))
         .scalars()
         .all()
     )
     subj_stmt = select(Subject).where(
         Subject.semester_id.in_(sem_ids), Subject.is_archived.is_(False)
     )
-    if subject_id is not None:
+    if subject_ids:
+        subj_stmt = subj_stmt.where(Subject.id.in_(list(dict.fromkeys(subject_ids))))
+    elif subject_id is not None:
         subj_stmt = subj_stmt.where(Subject.id == subject_id)
+    else:
+        # Default to user's saved selected subjects for this syllabus version when present
+        saved_ids = list(
+            db.execute(
+                select(UserSelectedSubject.subject_id).where(
+                    UserSelectedSubject.user_id == user.id,
+                    UserSelectedSubject.syllabus_version_id == syllabus_version_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if saved_ids:
+            subj_stmt = subj_stmt.where(Subject.id.in_(saved_ids))
+
     subjects = list(db.execute(subj_stmt.order_by(Subject.code.asc())).scalars().all())
     if not subjects:
         raise AppError(
@@ -193,11 +264,12 @@ def generate_study_plan(
         .all()
     )
     unit_by_id = {u.id: u for u in units}
-    topics = (
+    all_topics = (
         list(
             db.execute(
-                select(Topic)
-                .where(Topic.unit_id.in_(unit_by_id.keys()), Topic.is_archived.is_(False))
+                select(Topic).where(
+                    Topic.unit_id.in_(unit_by_id.keys()), Topic.is_archived.is_(False)
+                )
             )
             .scalars()
             .all()
@@ -205,10 +277,36 @@ def generate_study_plan(
         if unit_by_id
         else []
     )
-    if not topics:
+    if not all_topics:
         raise AppError(
             code="NO_TOPICS_AVAILABLE",
             message="No syllabus topics exist yet under the selected subject/syllabus.",
+            status_code=400,
+        )
+
+    # Exclude already-completed topics unless student explicitly chooses to revise them
+    completed_topic_ids: set[uuid.UUID] = set()
+    if exclude_completed_topics:
+        completed_topic_ids = set(
+            db.execute(
+                select(UserProgress.topic_id).where(
+                    UserProgress.user_id == user.id,
+                    UserProgress.topic_id.in_([t.id for t in all_topics]),
+                    UserProgress.subtopic_id.is_(None),
+                    UserProgress.status == "completed",
+                )
+            )
+            .scalars()
+            .all()
+        )
+    topics = [t for t in all_topics if t.id not in completed_topic_ids]
+    if not topics:
+        raise AppError(
+            code="ALL_TOPICS_COMPLETED",
+            message=(
+                "All topics in the selected scope are already completed. "
+                "Enable revision scheduling to build a revision plan."
+            ),
             status_code=400,
         )
 
@@ -221,13 +319,27 @@ def generate_study_plan(
         )
     )
 
-    total_days = (target_completion_date - start_date).days + 1
-    daily_minutes_cap = max(30, int(float(daily_study_hours) * 60))
+    clean_days = (
+        sorted({int(d) for d in study_days_of_week if 0 <= int(d) <= 6})
+        if study_days_of_week
+        else [0, 1, 2, 3, 4, 5, 6]
+    )
+    if not clean_days:
+        clean_days = [0, 1, 2, 3, 4, 5, 6]
+
+    allowed_dates = _available_study_dates(start_date, target_completion_date, set(clean_days))
+    total_days = len(allowed_dates)
+    if hours_mode == "weekly" and weekly_study_hours is not None:
+        effective_daily_hours = Decimal(
+            f"{min(16.0, float(weekly_study_hours) / max(1, len(clean_days))):.2f}"
+        )
+    else:
+        effective_daily_hours = daily_study_hours
+    daily_minutes_cap = max(30, int(float(effective_daily_hours) * 60))
     default_mins = _DEFAULT_MINUTES_BY_DIFF.get(difficulty_preference, 60)
 
-    # Build deterministic task items strictly mapped to real topics & real linked resources
     scheduled_items: list[dict[str, Any]] = []
-    current_day_offset = 0
+    current_day_idx = 0
     used_today = 0
 
     def _schedule_one(
@@ -235,19 +347,22 @@ def generate_study_plan(
         topic_id: uuid.UUID,
         task_type: str,
         minutes: int,
-        rec_res_id: uuid.UUID | None,
+        rec_info: dict[str, Any],
         note: str | None,
     ) -> None:
-        nonlocal current_day_offset, used_today
+        nonlocal current_day_idx, used_today
         if used_today > 0 and used_today + minutes > daily_minutes_cap:
-            current_day_offset = min(total_days - 1, current_day_offset + 1)
+            current_day_idx = min(total_days - 1, current_day_idx + 1)
             used_today = 0
-        sched_date = start_date + timedelta(days=current_day_offset)
-        week_num = (current_day_offset // 7) + 1
+        sched_date = allowed_dates[current_day_idx]
+        week_num = max(1, ((sched_date - start_date).days // 7) + 1)
         scheduled_items.append(
             {
                 "topic_id": topic_id,
-                "recommended_resource_id": rec_res_id,
+                "recommended_resource_id": rec_info["resource_id"],
+                "recommended_video_resource_id": rec_info["video_resource_id"],
+                "recommended_timestamp_sec": rec_info["timestamp_sec"],
+                "resource_role": rec_info["role"],
                 "task_type": task_type,
                 "scheduled_date": sched_date,
                 "week_number": week_num,
@@ -258,18 +373,27 @@ def generate_study_plan(
         used_today += minutes
 
     total_required_minutes = 0
+    empty_rec = {
+        "resource_id": None,
+        "video_resource_id": None,
+        "timestamp_sec": None,
+        "role": None,
+    }
     for idx, topic in enumerate(topics, start=1):
         learn_mins = int(topic.estimated_minutes or default_mins)
-        rec_id = _pick_real_recommended_resource(
-            db, topic_id=topic.id, preferred_language=preferred_language
+        rec_info = _pick_real_recommended_resource(
+            db,
+            user_id=user.id,
+            topic_id=topic.id,
+            preferred_language=preferred_language,
         )
         _schedule_one(
             topic_id=topic.id,
             task_type="learn",
             minutes=learn_mins,
-            rec_res_id=rec_id,
-            note="Study syllabus topic using linked verified/free resource."
-            if rec_id
+            rec_info=rec_info,
+            note="Study syllabus topic using your saved learning-path resource."
+            if rec_info["resource_id"]
             else "No resource linked yet — discover or attach compliant material.",
         )
         total_required_minutes += learn_mins
@@ -280,7 +404,7 @@ def generate_study_plan(
                 topic_id=topic.id,
                 task_type="revision",
                 minutes=rev_mins,
-                rec_res_id=rec_id,
+                rec_info=rec_info,
                 note="Spaced revision checkpoint across the last 3 topics.",
             )
             total_required_minutes += rev_mins
@@ -291,7 +415,7 @@ def generate_study_plan(
             topic_id=topics[-1].id,
             task_type="buffer",
             minutes=buf_mins,
-            rec_res_id=None,
+            rec_info=empty_rec,
             note="Buffer & mock-exam recap slot before target completion date.",
         )
         total_required_minutes += buf_mins
@@ -303,18 +427,22 @@ def generate_study_plan(
         db,
         subject_labels=[f"{s.code} {s.title}" for s in subjects],
         topic_count=len(topics),
-        daily_hours=daily_study_hours,
+        daily_hours=effective_daily_hours,
         total_days=total_days,
         difficulty=difficulty_preference,
         use_ai_tips=use_ai_tips,
     )
 
+    single_subject_id = subjects[0].id if len(subjects) == 1 else None
     plan = StudyPlan(
         user_id=user.id,
         syllabus_version_id=syllabus_version_id,
-        subject_id=subject_id,
+        subject_id=single_subject_id,
         title=title.strip(),
-        daily_study_hours=daily_study_hours,
+        daily_study_hours=effective_daily_hours,
+        hours_mode=hours_mode,
+        weekly_study_hours=weekly_study_hours if hours_mode == "weekly" else None,
+        study_days_of_week=clean_days,
         start_date=start_date,
         target_completion_date=target_completion_date,
         preferred_language=preferred_language,
@@ -322,9 +450,10 @@ def generate_study_plan(
         status="active",
         version_number=1,
         generation_meta_json={
-            "generator": "deterministic_scheduler_v1",
+            "generator": "deterministic_scheduler_v2",
             "origin": "ai_suggested",
             "manual_edits_count": 0,
+            "excluded_completed_count": len(completed_topic_ids),
             "priority_subject_ids": [str(s) for s in priority_subject_ids],
             "total_required_minutes": total_required_minutes,
             "total_capacity_minutes": total_capacity_minutes,
@@ -336,13 +465,26 @@ def generate_study_plan(
     db.add(plan)
     db.flush()
 
+    for p_idx, subj in enumerate(subjects):
+        db.add(
+            StudyPlanSubject(
+                study_plan_id=plan.id,
+                subject_id=subj.id,
+                priority_order=p_idx,
+            )
+        )
+
     for order_idx, item in enumerate(scheduled_items):
         db.add(
             StudyPlanTask(
                 study_plan_id=plan.id,
                 topic_id=item["topic_id"],
                 recommended_resource_id=item["recommended_resource_id"],
+                recommended_video_resource_id=item["recommended_video_resource_id"],
+                recommended_timestamp_sec=item["recommended_timestamp_sec"],
+                resource_role=item["resource_role"],
                 task_type=item["task_type"],
+                task_status="pending",
                 scheduled_date=item["scheduled_date"],
                 week_number=item["week_number"],
                 estimated_minutes=item["estimated_minutes"],
@@ -356,6 +498,7 @@ def generate_study_plan(
 
 
 def _summarize_plan(db: Session, plan: StudyPlan) -> dict[str, Any]:
+    today = date.today()
     rows = list(
         db.execute(select(StudyPlanTask).where(StudyPlanTask.study_plan_id == plan.id))
         .scalars()
@@ -363,14 +506,30 @@ def _summarize_plan(db: Session, plan: StudyPlan) -> dict[str, Any]:
     )
     total = len(rows)
     done = sum(1 for r in rows if r.is_completed)
+    in_prog = sum(1 for r in rows if r.task_status == "in_progress")
+    pending = sum(1 for r in rows if r.task_status == "pending")
+    overdue = sum(1 for r in rows if not r.is_completed and r.scheduled_date < today)
     mins = sum(r.estimated_minutes for r in rows)
+    rem_mins = sum(r.estimated_minutes for r in rows if not r.is_completed)
+
+    subj_rows = db.execute(
+        select(StudyPlanSubject.subject_id, Subject.code)
+        .join(Subject, Subject.id == StudyPlanSubject.subject_id)
+        .where(StudyPlanSubject.study_plan_id == plan.id)
+        .order_by(StudyPlanSubject.priority_order.asc(), Subject.code.asc())
+    ).all()
     return {
         "id": plan.id,
         "user_id": plan.user_id,
         "syllabus_version_id": plan.syllabus_version_id,
         "subject_id": plan.subject_id,
+        "subject_ids": [r[0] for r in subj_rows],
+        "subject_codes": [r[1] for r in subj_rows],
         "title": plan.title,
         "daily_study_hours": plan.daily_study_hours,
+        "hours_mode": plan.hours_mode,
+        "weekly_study_hours": plan.weekly_study_hours,
+        "study_days_of_week": plan.study_days_of_week,
         "start_date": plan.start_date,
         "target_completion_date": plan.target_completion_date,
         "preferred_language": plan.preferred_language,
@@ -380,8 +539,12 @@ def _summarize_plan(db: Session, plan: StudyPlan) -> dict[str, Any]:
         "generation_meta_json": plan.generation_meta_json,
         "total_tasks": total,
         "completed_tasks": done,
+        "in_progress_tasks": in_prog,
+        "pending_tasks": pending,
+        "overdue_tasks": overdue,
         "completion_percent": round((done / total) * 100, 1) if total > 0 else 0.0,
         "total_estimated_minutes": mins,
+        "remaining_estimated_minutes": rem_mins,
         "created_at": plan.created_at,
         "updated_at": plan.updated_at,
     }
@@ -417,7 +580,12 @@ def get_study_plan_detail(db: Session, *, user: User, plan_id: uuid.UUID) -> dic
         )
     ).all()
 
-    res_ids = {tk.recommended_resource_id for tk, *_ in rows if tk.recommended_resource_id}
+    res_ids = {
+        rid
+        for tk, *_ in rows
+        for rid in (tk.recommended_resource_id, tk.recommended_video_resource_id)
+        if rid is not None
+    }
     res_by_id = (
         {
             r.id: r
@@ -427,12 +595,22 @@ def get_study_plan_detail(db: Session, *, user: User, plan_id: uuid.UUID) -> dic
         else {}
     )
 
+    today = date.today()
     edited_task_ids = set((plan.generation_meta_json or {}).get("edited_task_ids", []))
     tasks_out: list[dict[str, Any]] = []
     weeks_agg: dict[int, dict[str, Any]] = {}
 
     for tk, topic, unit, subj in rows:
         rec = res_by_id.get(tk.recommended_resource_id) if tk.recommended_resource_id else None
+        vid = (
+            res_by_id.get(tk.recommended_video_resource_id)
+            if tk.recommended_video_resource_id
+            else None
+        )
+        vid_url = vid.url if vid else None
+        if vid_url and tk.recommended_timestamp_sec and "youtube.com/watch" in vid_url:
+            sep = "&" if "?" in vid_url else "?"
+            vid_url = f"{vid_url}{sep}t={int(tk.recommended_timestamp_sec)}s"
         tasks_out.append(
             {
                 "id": tk.id,
@@ -449,11 +627,18 @@ def get_study_plan_detail(db: Session, *, user: User, plan_id: uuid.UUID) -> dic
                 "recommended_resource_title": rec.title if rec else None,
                 "recommended_resource_url": rec.url if rec else None,
                 "recommended_resource_cost_type": rec.cost_type if rec else None,
+                "recommended_video_resource_id": tk.recommended_video_resource_id,
+                "recommended_video_title": vid.title if vid else None,
+                "recommended_video_url": vid_url,
+                "recommended_timestamp_sec": tk.recommended_timestamp_sec,
+                "resource_role": tk.resource_role,
                 "task_type": tk.task_type,
+                "task_status": tk.task_status,
                 "scheduled_date": tk.scheduled_date,
                 "week_number": tk.week_number,
                 "estimated_minutes": tk.estimated_minutes,
                 "is_completed": tk.is_completed,
+                "is_overdue": (not tk.is_completed and tk.scheduled_date < today),
                 "completed_at": tk.completed_at,
                 "display_order": tk.display_order,
                 "notes": tk.notes,
@@ -510,6 +695,9 @@ def update_study_plan(
     for field in (
         "title",
         "daily_study_hours",
+        "hours_mode",
+        "weekly_study_hours",
+        "study_days_of_week",
         "target_completion_date",
         "preferred_language",
         "difficulty_preference",
@@ -607,18 +795,88 @@ def update_task(
         and "week_number" not in updates
     ):
         tk.week_number = max(1, ((updates["scheduled_date"] - plan.start_date).days // 7) + 1)
-    if "is_completed" in updates and updates["is_completed"] is not None:
-        tk.is_completed = bool(updates["is_completed"])
+    new_status: str | None = None
+    if "task_status" in updates and updates["task_status"] is not None:
+        new_status = str(updates["task_status"])
+        tk.task_status = new_status
+        tk.is_completed = new_status == "completed"
         tk.completed_at = datetime.now(UTC) if tk.is_completed else None
+    elif "is_completed" in updates and updates["is_completed"] is not None:
+        tk.is_completed = bool(updates["is_completed"])
+        new_status = "completed" if tk.is_completed else "pending"
+        tk.task_status = new_status
+        tk.completed_at = datetime.now(UTC) if tk.is_completed else None
+
+    # Optionally synchronize independent student UserProgress (preserves notes & self-rating!)
+    if new_status is not None and updates.get("sync_topic_progress", True):
+        sub_clause = (
+            UserProgress.subtopic_id == tk.subtopic_id
+            if tk.subtopic_id is not None
+            else UserProgress.subtopic_id.is_(None)
+        )
+        prog = db.execute(
+            select(UserProgress).where(
+                UserProgress.user_id == user.id,
+                UserProgress.topic_id == tk.topic_id,
+                sub_clause,
+            )
+        ).scalar_one_or_none()
+        now = datetime.now(UTC)
+        mapped_status = (
+            "completed"
+            if new_status == "completed"
+            else ("in_progress" if new_status == "in_progress" else "not_started")
+        )
+        mapped_pct = (
+            100 if mapped_status == "completed" else (50 if mapped_status == "in_progress" else 0)
+        )
+        if prog is None:
+            db.add(
+                UserProgress(
+                    user_id=user.id,
+                    syllabus_version_id=plan.syllabus_version_id,
+                    topic_id=tk.topic_id,
+                    subtopic_id=tk.subtopic_id,
+                    status=mapped_status,
+                    completion_percent=mapped_pct,
+                    completed_at=now if mapped_status == "completed" else None,
+                    last_studied_at=now if mapped_status != "not_started" else None,
+                )
+            )
+        else:
+            prog.status = mapped_status
+            prog.completion_percent = mapped_pct
+            prog.completed_at = now if mapped_status == "completed" else None
+            if mapped_status != "not_started":
+                prog.last_studied_at = now
 
     _mark_manual_edit(plan, task_id=tk.id)
     db.commit()
     return get_study_plan_detail(db, user=user, plan_id=plan.id)
 
 
-def delete_task(
-    db: Session, *, user: User, plan_id: uuid.UUID, task_id: uuid.UUID
-) -> None:
+def list_plan_tasks_filtered(
+    db: Session,
+    *,
+    user: User,
+    plan_id: uuid.UUID,
+    view: str = "all",
+    target_date: date | None = None,
+) -> list[dict[str, Any]]:
+    detail = get_study_plan_detail(db, user=user, plan_id=plan_id)
+    tasks = detail["tasks"]
+    today = target_date or date.today()
+    if view == "daily":
+        return [t for t in tasks if t["scheduled_date"] == today]
+    if view == "weekly":
+        week_end = today + timedelta(days=6)
+        return [t for t in tasks if today <= t["scheduled_date"] <= week_end]
+    if view == "overdue":
+        return [t for t in tasks if t["is_overdue"]]
+    return tasks
+
+
+def delete_task(db: Session, *, user: User, plan_id: uuid.UUID, task_id: uuid.UUID) -> None:
     plan = _get_owned_plan(db, plan_id=plan_id, user=user)
     tk = db.get(StudyPlanTask, task_id)
     if tk is None or tk.study_plan_id != plan.id:

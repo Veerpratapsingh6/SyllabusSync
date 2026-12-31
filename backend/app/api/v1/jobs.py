@@ -2,12 +2,12 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
 from app.database import get_db
-from app.dependencies import get_current_user
+from app.dependencies import get_current_user, verify_origin_allowed
 from app.models.ops import BackgroundJob
 from app.models.user import User
 from app.schemas.syllabus import BackgroundJobOut
@@ -33,9 +33,11 @@ def get_job_status(
 @router.post("/{job_id}/cancel", response_model=BackgroundJobOut)
 def cancel_user_job(
     job_id: uuid.UUID,
+    request: Request,
     user: User = Depends(get_current_user),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> BackgroundJobOut:
+    verify_origin_allowed(request)
     job = db.get(BackgroundJob, job_id)
     if job is None:
         raise AppError(code="NOT_FOUND", message="Job not found.", status_code=404)

@@ -22,6 +22,16 @@ import { Alert, Badge, Skeleton } from '../components/ui/Feedback.jsx';
 import { Input, Select } from '../components/ui/FormControls.jsx';
 import { Modal } from '../components/ui/Modal.jsx';
 
+const WEEKDAYS = [
+  { d: 0, label: 'Mon' },
+  { d: 1, label: 'Tue' },
+  { d: 2, label: 'Wed' },
+  { d: 3, label: 'Thu' },
+  { d: 4, label: 'Fri' },
+  { d: 5, label: 'Sat' },
+  { d: 6, label: 'Sun' },
+];
+
 export function StudyPlanDetailPage() {
   const { planId } = useParams();
   const toast = useToast();
@@ -29,6 +39,7 @@ export function StudyPlanDetailPage() {
   const [plan, setPlan] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [scheduleView, setScheduleView] = useState('weekly');
 
   const [editOpen, setEditOpen] = useState(false);
   const [planForm, setPlanForm] = useState({});
@@ -58,7 +69,10 @@ export function StudyPlanDetailPage() {
         setPlan(res);
         setPlanForm({
           title: res.title,
+          hours_mode: res.hours_mode || 'daily',
           daily_study_hours: String(res.daily_study_hours),
+          weekly_study_hours: res.weekly_study_hours ? String(res.weekly_study_hours) : '',
+          study_days_of_week: res.study_days_of_week || [0, 1, 2, 3, 4, 5, 6],
           target_completion_date: res.target_completion_date,
           status: res.status,
           difficulty_preference: res.difficulty_preference,
@@ -104,18 +118,40 @@ export function StudyPlanDetailPage() {
     }
   }
 
-  async function handleToggleComplete(task) {
+  async function handleSetTaskStatus(task, nextStatus) {
     try {
       const updated = await plannerApi.updateTask(plan.id, task.id, {
-        is_completed: !task.is_completed,
+        task_status: nextStatus,
+        is_completed: nextStatus === 'completed',
+        sync_topic_progress: true,
       });
       setPlan(updated);
       toast.success(
-        !task.is_completed ? 'Task marked complete.' : 'Task reopened.',
+        nextStatus === 'completed'
+          ? 'Task & topic marked complete.'
+          : nextStatus === 'in_progress'
+            ? 'Task marked in progress.'
+            : 'Task moved to pending.'
       );
     } catch (err) {
       toast.error(err.message || 'Could not update task.');
     }
+  }
+
+  async function handleToggleComplete(task) {
+    return handleSetTaskStatus(task, task.is_completed ? 'pending' : 'completed');
+  }
+
+  function toggleEditStudyDay(dayIndex) {
+    setPlanForm((prev) => {
+      const current = prev.study_days_of_week || [0, 1, 2, 3, 4, 5, 6];
+      const exists = current.includes(dayIndex);
+      if (exists && current.length <= 1) return prev;
+      const next = exists
+        ? current.filter((d) => d !== dayIndex)
+        : [...current, dayIndex].sort((a, b) => a - b);
+      return { ...prev, study_days_of_week: next };
+    });
   }
 
   async function handleSavePlan(e) {
@@ -124,7 +160,13 @@ export function StudyPlanDetailPage() {
     try {
       const updated = await plannerApi.updatePlan(plan.id, {
         title: planForm.title,
+        hours_mode: planForm.hours_mode,
         daily_study_hours: Number(planForm.daily_study_hours),
+        weekly_study_hours:
+          planForm.hours_mode === 'weekly' && planForm.weekly_study_hours
+            ? Number(planForm.weekly_study_hours)
+            : null,
+        study_days_of_week: planForm.study_days_of_week,
         target_completion_date: planForm.target_completion_date,
         status: planForm.status,
         difficulty_preference: planForm.difficulty_preference,
@@ -193,8 +235,15 @@ export function StudyPlanDetailPage() {
     }
   }
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const filteredTasks = (plan?.tasks || []).filter((tk) => {
+    if (scheduleView === 'daily') return tk.scheduled_date === todayIso;
+    if (scheduleView === 'overdue') return tk.is_overdue;
+    return true;
+  });
+
   const grouped = {};
-  (plan?.tasks || []).forEach((tk) => {
+  filteredTasks.forEach((tk) => {
     if (!grouped[tk.week_number]) grouped[tk.week_number] = [];
     grouped[tk.week_number].push(tk);
   });
@@ -211,7 +260,7 @@ export function StudyPlanDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             to="/planner"
-            className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-electric-soft"
+            className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-[#444444]"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back to Study Planner
@@ -235,7 +284,7 @@ export function StudyPlanDetailPage() {
 
         {!loading && plan && (
           <>
-            <Card className="border-electric/30 bg-gradient-to-br from-card via-surface to-card">
+            <Card className="border-line bg-card">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant={plan.status === 'completed' ? 'lime' : 'violet'} className="capitalize">
                   {plan.status}
@@ -247,30 +296,69 @@ export function StudyPlanDetailPage() {
                     : 'AI Suggested Schedule'}
                 </Badge>
               </div>
-              <h1 className="mt-3 font-display text-2xl font-bold text-ivory sm:text-3xl">
+              <h1 className="mt-3 font-display text-2xl font-bold text-[#111111] sm:text-3xl">
                 {plan.title}
               </h1>
               <p className="mt-1 text-xs text-muted">
-                {plan.start_date} → {plan.target_completion_date} • {plan.daily_study_hours}h/day •{' '}
-                {plan.preferred_language.toUpperCase()} •{' '}
+                {plan.start_date} → {plan.target_completion_date} •{' '}
+                {plan.hours_mode === 'weekly' && plan.weekly_study_hours
+                  ? `${plan.weekly_study_hours}h/week`
+                  : `${plan.daily_study_hours}h/day`}{' '}
+                •{' '}
+                {(plan.study_days_of_week || [0, 1, 2, 3, 4, 5, 6])
+                  .map((d) => WEEKDAYS.find((w) => w.d === d)?.label)
+                  .filter(Boolean)
+                  .join('/')}{' '}
+                • {plan.preferred_language.toUpperCase()} •{' '}
                 <span className="capitalize">{plan.difficulty_preference}</span>
               </p>
 
-              <div className="mt-5">
-                <div className="flex items-center justify-between text-xs text-muted">
+              <div className="mt-5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
                   <span>
-                    {plan.completed_tasks} of {plan.total_tasks} tasks completed
+                    {plan.completed_tasks} done • {plan.in_progress_tasks || 0} in progress •{' '}
+                    {plan.pending_tasks || 0} pending
+                    {plan.overdue_tasks > 0 ? (
+                      <span className="ml-1.5 font-semibold text-[#111111]">
+                        • {plan.overdue_tasks} overdue
+                      </span>
+                    ) : null}
                   </span>
-                  <span className="font-semibold text-lime">{plan.completion_percent}%</span>
+                  <span className="font-semibold text-[#111111]">
+                    {plan.completion_percent}% •{' '}
+                    {Math.round(((plan.remaining_estimated_minutes || 0) / 60) * 10) / 10}h left
+                  </span>
                 </div>
-                <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-surface">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E5E5]">
                   <div
-                    className="h-full rounded-full bg-lime transition-all"
+                    className="h-full rounded-full bg-black transition-all"
                     style={{ width: `${plan.completion_percent}%` }}
                   />
                 </div>
               </div>
             </Card>
+
+            {/* Schedule View Tabs */}
+            <div className="flex flex-wrap gap-2">
+              {[
+                { key: 'weekly', label: `All / Weekly (${plan.total_tasks})` },
+                { key: 'daily', label: 'Today (Daily)' },
+                { key: 'overdue', label: `Overdue (${plan.overdue_tasks || 0})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setScheduleView(tab.key)}
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    scheduleView === tab.key
+                      ? 'border-black bg-[#EFEFEF] text-[#111111]'
+                      : 'border-line-strong bg-surface text-muted hover:text-[#111111]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
             {meta.warning_over_capacity && (
               <Alert variant="info">
@@ -281,14 +369,14 @@ export function StudyPlanDetailPage() {
             )}
 
             {aiTips && (
-              <Card className="border-electric/30 bg-electric/5">
-                <h2 className="flex items-center gap-2 font-display text-sm font-bold text-ivory">
-                  <Sparkles className="h-4 w-4 text-electric-soft" aria-hidden="true" />
+              <Card className="border-line bg-[#F7F7F7]">
+                <h2 className="flex items-center gap-2 font-display text-sm font-bold text-[#111111]">
+                  <Sparkles className="h-4 w-4 text-[#444444]" aria-hidden="true" />
                   AI Pacing Advice ({aiTips.model || 'Gemini'})
                 </h2>
-                <p className="mt-2 text-xs leading-relaxed text-ivory-dim">{aiTips.pacing_summary}</p>
+                <p className="mt-2 text-xs leading-relaxed text-[#555555]">{aiTips.pacing_summary}</p>
                 {aiTips.focus_tips?.length > 0 && (
-                  <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-ivory">
+                  <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-[#111111]">
                     {aiTips.focus_tips.map((tip, i) => (
                       <li key={i}>{tip}</li>
                     ))}
@@ -302,14 +390,18 @@ export function StudyPlanDetailPage() {
             {weeks.length === 0 ? (
               <Card>
                 <p className="text-sm text-muted">
-                  No tasks scheduled yet. Click &ldquo;Add Task&rdquo; to schedule a topic.
+                  {scheduleView === 'daily'
+                    ? 'No tasks scheduled for today.'
+                    : scheduleView === 'overdue'
+                      ? 'Great job — you have no overdue tasks!'
+                      : 'No tasks scheduled yet. Click “Add Task” to schedule a topic.'}
                 </p>
               </Card>
             ) : (
               weeks.map((wk) => (
                 <Card key={wk} className="space-y-3.5">
-                  <h2 className="flex items-center gap-2 font-display text-base font-bold text-ivory">
-                    <Calendar className="h-4 w-4 text-electric-soft" aria-hidden="true" />
+                  <h2 className="flex items-center gap-2 font-display text-base font-bold text-[#111111]">
+                    <Calendar className="h-4 w-4 text-[#444444]" aria-hidden="true" />
                     Week {wk}
                   </h2>
                   <div className="space-y-2.5">
@@ -318,7 +410,7 @@ export function StudyPlanDetailPage() {
                         key={tk.id}
                         className={`flex flex-wrap items-start justify-between gap-3 rounded-xl border px-4 py-3.5 text-xs transition-colors ${
                           tk.is_completed
-                            ? 'border-lime/35 bg-lime/5'
+                            ? 'border-line-strong bg-surface'
                             : 'border-line bg-surface hover:border-line-strong'
                         }`}
                       >
@@ -332,15 +424,15 @@ export function StudyPlanDetailPage() {
                             }
                           >
                             {tk.is_completed ? (
-                              <CheckCircle2 className="h-4 w-4 text-lime" />
+                              <CheckCircle2 className="h-4 w-4 text-[#111111]" />
                             ) : (
-                              <Circle className="h-4 w-4 text-muted hover:text-electric-soft" />
+                              <Circle className="h-4 w-4 text-muted hover:text-[#444444]" />
                             )}
                           </button>
                           <div className="min-w-0">
                             <p
                               className={`text-sm font-semibold ${
-                                tk.is_completed ? 'text-muted line-through' : 'text-ivory'
+                                tk.is_completed ? 'text-muted line-through' : 'text-[#111111]'
                               }`}
                             >
                               {tk.topic_title}
@@ -351,19 +443,33 @@ export function StudyPlanDetailPage() {
                               <Clock className="inline h-3 w-3" /> {tk.estimated_minutes}m •{' '}
                               {tk.scheduled_date}
                             </p>
-                            {tk.notes && <p className="mt-1 text-ivory-dim">{tk.notes}</p>}
+                            {tk.notes && <p className="mt-1 text-[#555555]">{tk.notes}</p>}
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               <Badge variant={tk.is_student_edited ? 'ivory' : 'dashed'}>
                                 {tk.is_student_edited ? 'Student Edited' : 'AI Suggested'}
                               </Badge>
-                              {tk.recommended_resource_url && (
+                              {tk.is_overdue && <Badge variant="danger">Overdue</Badge>}
+                              <Badge
+                                variant={
+                                  tk.task_status === 'completed'
+                                    ? 'lime'
+                                    : tk.task_status === 'in_progress'
+                                      ? 'violet'
+                                      : 'neutral'
+                                }
+                              >
+                                {(tk.task_status || 'pending').replace('_', ' ')}
+                              </Badge>
+                              {(tk.recommended_video_url || tk.recommended_resource_url) && (
                                 <a
-                                  href={tk.recommended_resource_url}
+                                  href={tk.recommended_video_url || tk.recommended_resource_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-card px-2 py-0.5 text-[11px] font-medium text-electric-soft hover:underline"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-card px-2 py-0.5 text-[11px] font-medium text-[#444444] hover:underline"
                                 >
-                                  {tk.recommended_resource_title || 'Linked Resource'}
+                                  {tk.recommended_video_title ||
+                                    tk.recommended_resource_title ||
+                                    'Linked Resource'}
                                   <ExternalLink className="h-2.5 w-2.5" />
                                 </a>
                               )}
@@ -371,7 +477,17 @@ export function StudyPlanDetailPage() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label={`Status for ${tk.topic_title}`}
+                            value={tk.task_status || (tk.is_completed ? 'completed' : 'pending')}
+                            onChange={(e) => handleSetTaskStatus(tk, e.target.value)}
+                            className="rounded-lg border border-line-strong bg-card px-2 py-1 text-[11px] font-medium text-[#111111] focus:border-black focus:outline-none"
+                          >
+                            <option value="pending">Pending</option>
+                            <option value="in_progress">In Progress</option>
+                            <option value="completed">Completed</option>
+                          </select>
                           <button
                             type="button"
                             onClick={() => {
@@ -383,14 +499,14 @@ export function StudyPlanDetailPage() {
                                 notes: tk.notes || '',
                               });
                             }}
-                            className="rounded-lg border border-line-strong bg-card px-2.5 py-1 text-[11px] font-medium text-ivory-dim transition-colors hover:border-electric/50 hover:text-ivory"
+                            className="rounded-lg border border-line-strong bg-card px-2.5 py-1 text-[11px] font-medium text-[#555555] transition-colors hover:border-[#999999] hover:text-[#111111]"
                           >
                             Reschedule
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteTask(tk.id)}
-                            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-rose-300"
+                            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-elevated hover:text-[#111111]"
                             aria-label="Delete task"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -417,16 +533,67 @@ export function StudyPlanDetailPage() {
             onChange={(e) => setPlanForm({ ...planForm, title: e.target.value })}
           />
           <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              id="edit-plan-hours"
-              label="Daily Hours"
-              type="number"
-              step="0.5"
-              min="0.5"
-              max="16"
-              value={planForm.daily_study_hours || ''}
-              onChange={(e) => setPlanForm({ ...planForm, daily_study_hours: e.target.value })}
-            />
+            <Select
+              id="edit-plan-mode"
+              label="Study Target Mode"
+              value={planForm.hours_mode || 'daily'}
+              onChange={(e) => setPlanForm({ ...planForm, hours_mode: e.target.value })}
+            >
+              <option value="daily">Daily hours target</option>
+              <option value="weekly">Weekly hours target</option>
+            </Select>
+            {planForm.hours_mode === 'weekly' ? (
+              <Input
+                id="edit-plan-weekly-hours"
+                label="Weekly Hours"
+                type="number"
+                step="0.5"
+                min="1"
+                max="112"
+                required
+                value={planForm.weekly_study_hours || ''}
+                onChange={(e) => setPlanForm({ ...planForm, weekly_study_hours: e.target.value })}
+              />
+            ) : (
+              <Input
+                id="edit-plan-hours"
+                label="Daily Hours"
+                type="number"
+                step="0.5"
+                min="0.5"
+                max="16"
+                required
+                value={planForm.daily_study_hours || ''}
+                onChange={(e) => setPlanForm({ ...planForm, daily_study_hours: e.target.value })}
+              />
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-[#555555]">Preferred Study Days</p>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((wd) => {
+                const active = (planForm.study_days_of_week || [0, 1, 2, 3, 4, 5, 6]).includes(
+                  wd.d
+                );
+                return (
+                  <button
+                    key={wd.d}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleEditStudyDay(wd.d)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-black bg-[#EFEFEF] text-[#111111]'
+                        : 'border-line-strong bg-surface text-muted hover:text-[#111111]'
+                    }`}
+                  >
+                    {wd.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
             <Input
               id="edit-plan-target"
               label="Target Date"
@@ -436,18 +603,18 @@ export function StudyPlanDetailPage() {
                 setPlanForm({ ...planForm, target_completion_date: e.target.value })
               }
             />
+            <Select
+              id="edit-plan-status"
+              label="Status"
+              value={planForm.status || 'active'}
+              onChange={(e) => setPlanForm({ ...planForm, status: e.target.value })}
+            >
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+            </Select>
           </div>
-          <Select
-            id="edit-plan-status"
-            label="Status"
-            value={planForm.status || 'active'}
-            onChange={(e) => setPlanForm({ ...planForm, status: e.target.value })}
-          >
-            <option value="active">Active</option>
-            <option value="paused">Paused</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-          </Select>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setEditOpen(false)}>
               Cancel

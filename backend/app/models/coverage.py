@@ -80,7 +80,7 @@ class CoverageEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "ai_coverage_status <> 'missing' OR evidence_tier IN "
-            "('tier1_transcript_verified', 'tier1_transcript_unverified', 'official_syllabus_toc')",
+            "('tier1_transcript_verified', 'tier1_transcript_unverified')",
             name="ck_coverage_missing_requires_inspectable",
         ),
         CheckConstraint(

@@ -1,12 +1,14 @@
-"""Official YouTube Data API v3 client with strict quota buckets, caching, and retries.
+"""Official YouTube Data API v3 client with single configurable shared quota pool.
 
-Important policy compliance:
-- Tracks `youtube_search` (separate default 100 calls/day bucket) independently from
-  `youtube_general` (10,000 units/day pool).
-- Reads `contentDetails.caption` boolean cheaply via `videos.list` (1 unit per 50 videos)
-  instead of wasting 50-unit `captions.list` calls blindly.
-- Never attempts to download third-party captions (`captions.download` requires OAuth edit
-  rights on owned/managed videos only) and never scrapes YouTube.
+Important policy & accounting compliance:
+- Tracks ALL YouTube API calls in ONE concurrency-safe shared daily PT pool (`youtube_pool`)
+  sized from `settings.youtube_daily_quota_limit` (never hardcoded).
+- Uses configurable unit costs: `settings.youtube_search_unit_cost` (default 100 for
+  `search.list`) and `settings.youtube_read_unit_cost` (default 1 for `videos.list`,
+  `playlists.list`, `playlistItems.list`).
+- Reads `contentDetails.caption` boolean cheaply via `videos.list` instead of 50-unit
+  `captions.list` calls.
+- Never downloads third-party captions and never scrapes YouTube.
 """
 
 import logging
@@ -24,8 +26,10 @@ from app.services import quota_service
 
 logger = logging.getLogger(__name__)
 
+YOUTUBE_QUOTA_PROVIDER = "youtube_pool"
 _YT_API_BASE = "https://www.googleapis.com/youtube/v3"
 _ISO_DUR_RE = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
+_NON_RETRYABLE_STATUS_CODES = {400, 401, 403, 404}
 
 
 def parse_iso8601_duration(raw: str | None) -> int | None:
@@ -41,14 +45,22 @@ def parse_iso8601_duration(raw: str | None) -> int | None:
     return days * 86400 + hours * 3600 + minutes * 60 + seconds
 
 
+def get_youtube_quota_snapshot(db: Session) -> dict[str, Any]:
+    """Return current daily PT quota status for the configured shared YouTube pool."""
+    settings = get_settings()
+    return quota_service.get_quota_snapshot(
+        db,
+        provider=YOUTUBE_QUOTA_PROVIDER,
+        hard_limit=settings.youtube_daily_quota_limit,
+    )
+
+
 def _request_youtube(
     db: Session,
     *,
     endpoint: str,
     params: dict[str, Any],
-    quota_bucket: str,
     quota_cost: int,
-    hard_limit: int,
     cache_ttl_hours: int = 168,
 ) -> dict[str, Any]:
     cache_key = quota_service.build_cache_key("youtube", {"endpoint": endpoint, "params": params})
@@ -67,13 +79,22 @@ def _request_youtube(
             status_code=503,
         )
 
-    quota_service.consume_quota(db, provider=quota_bucket, units=quota_cost, hard_limit=hard_limit)
+    quota_service.consume_quota(
+        db,
+        provider=YOUTUBE_QUOTA_PROVIDER,
+        units=quota_cost,
+        hard_limit=settings.youtube_daily_quota_limit,
+    )
 
     request_params = {**params, "key": settings.youtube_api_key}
     last_exc: Exception | None = None
+    last_status: int | None = None
     for attempt in range(3):
         try:
             response = httpx.get(f"{_YT_API_BASE}/{endpoint}", params=request_params, timeout=15.0)
+            last_status = response.status_code
+            if response.status_code in _NON_RETRYABLE_STATUS_CODES:
+                break
             if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
                 time.sleep((1.5**attempt) + random.uniform(0.1, 0.4))  # noqa: S311
                 continue
@@ -89,11 +110,24 @@ def _request_youtube(
             return data
         except httpx.HTTPError as exc:
             last_exc = exc
+            if isinstance(exc, httpx.HTTPStatusError):
+                last_status = exc.response.status_code
+                if last_status in _NON_RETRYABLE_STATUS_CODES:
+                    break
             if attempt < 2:
                 time.sleep((1.5**attempt) + random.uniform(0.1, 0.4))  # noqa: S311
                 continue
 
-    logger.error("YouTube API call failed", extra={"extra_data": {"endpoint": endpoint}})
+    logger.error(
+        "YouTube API call failed",
+        extra={
+            "extra_data": {
+                "endpoint": endpoint,
+                "status_code": last_status,
+                "error_type": type(last_exc).__name__ if last_exc else "HTTPStatus",
+            }
+        },
+    )
     raise AppError(
         code="YOUTUBE_API_ERROR",
         message="YouTube Data API request failed. Please try again later.",
@@ -109,7 +143,7 @@ def search_resources(
     language: str = "en",
     max_results: int = 10,
 ) -> list[dict[str, Any]]:
-    """Search YouTube consuming 1 call from the isolated `youtube_search` daily bucket."""
+    """Search YouTube charging `youtube_search_unit_cost` from the shared pool."""
     settings = get_settings()
     safe_max = max(1, min(50, max_results))
     params: dict[str, Any] = {
@@ -126,9 +160,7 @@ def search_resources(
         db,
         endpoint="search",
         params=params,
-        quota_bucket="youtube_search",
-        quota_cost=1,
-        hard_limit=settings.youtube_search_daily_limit,
+        quota_cost=settings.youtube_search_unit_cost,
         cache_ttl_hours=168,  # 7 days
     )
     return list(data.get("items", []))
@@ -145,13 +177,53 @@ def fetch_videos_metadata(db: Session, *, video_ids: list[str]) -> list[dict[str
             db,
             endpoint="videos",
             params={"part": "snippet,contentDetails", "id": ",".join(batch)},
-            quota_bucket="youtube_general",
-            quota_cost=1,
-            hard_limit=settings.youtube_general_daily_limit,
+            quota_cost=settings.youtube_read_unit_cost,
             cache_ttl_hours=72,
         )
         results.extend(data.get("items", []))
     return results
+
+
+def fetch_videos_status(db: Session, *, video_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Batch-check official YouTube video availability (`privacyStatus`) without scraping."""
+    settings = get_settings()
+    unique_ids = list(dict.fromkeys(vid for vid in video_ids if vid))
+    status_by_id: dict[str, dict[str, Any]] = {}
+    for i in range(0, len(unique_ids), 50):
+        batch = unique_ids[i : i + 50]
+        data = _request_youtube(
+            db,
+            endpoint="videos",
+            params={"part": "status", "id": ",".join(batch)},
+            quota_cost=settings.youtube_read_unit_cost,
+            cache_ttl_hours=6,
+        )
+        for item in data.get("items", []):
+            vid = item.get("id")
+            if vid:
+                status_by_id[str(vid)] = item.get("status") or {}
+    return status_by_id
+
+
+def fetch_playlists_status(db: Session, *, playlist_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Batch-check official YouTube playlist availability (`privacyStatus`) without scraping."""
+    settings = get_settings()
+    unique_ids = list(dict.fromkeys(pid for pid in playlist_ids if pid))
+    status_by_id: dict[str, dict[str, Any]] = {}
+    for i in range(0, len(unique_ids), 50):
+        batch = unique_ids[i : i + 50]
+        data = _request_youtube(
+            db,
+            endpoint="playlists",
+            params={"part": "status", "id": ",".join(batch)},
+            quota_cost=settings.youtube_read_unit_cost,
+            cache_ttl_hours=6,
+        )
+        for item in data.get("items", []):
+            pid = item.get("id")
+            if pid:
+                status_by_id[str(pid)] = item.get("status") or {}
+    return status_by_id
 
 
 def fetch_playlist_details(db: Session, *, playlist_id: str) -> dict[str, Any] | None:
@@ -160,9 +232,7 @@ def fetch_playlist_details(db: Session, *, playlist_id: str) -> dict[str, Any] |
         db,
         endpoint="playlists",
         params={"part": "snippet,contentDetails", "id": playlist_id},
-        quota_bucket="youtube_general",
-        quota_cost=1,
-        hard_limit=settings.youtube_general_daily_limit,
+        quota_cost=settings.youtube_read_unit_cost,
         cache_ttl_hours=72,
     )
     items = data.get("items", [])
@@ -172,7 +242,7 @@ def fetch_playlist_details(db: Session, *, playlist_id: str) -> dict[str, Any] |
 def fetch_playlist_items(
     db: Session, *, playlist_id: str, max_pages: int = 3
 ) -> list[dict[str, Any]]:
-    """Fetch playlist items (1 unit/page, up to 50 items/page)."""
+    """Fetch playlist items (1 read unit/page, up to 50 items/page)."""
     settings = get_settings()
     collected: list[dict[str, Any]] = []
     page_token: str | None = None
@@ -188,9 +258,7 @@ def fetch_playlist_items(
             db,
             endpoint="playlistItems",
             params=params,
-            quota_bucket="youtube_general",
-            quota_cost=1,
-            hard_limit=settings.youtube_general_daily_limit,
+            quota_cost=settings.youtube_read_unit_cost,
             cache_ttl_hours=72,
         )
         collected.extend(data.get("items", []))

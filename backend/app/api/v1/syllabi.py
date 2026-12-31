@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -23,6 +23,7 @@ from app.schemas.syllabus import (
     UploadInitiateResponse,
 )
 from app.services import syllabus_workflow_service
+from app.workers.embedded import wake_worker
 
 router = APIRouter(prefix="/syllabi", tags=["syllabi"])
 
@@ -57,6 +58,7 @@ def complete_upload(
     upload, job, reused = syllabus_workflow_service.complete_presigned_upload(
         db, user=user, upload_id=upload_id
     )
+    wake_worker()
     return UploadAnalyzeResponse(
         upload_id=upload.id,
         job_id=job.id,
@@ -69,6 +71,7 @@ def complete_upload(
 async def direct_upload(
     request: Request,
     file: UploadFile = File(...),  # noqa: B008
+    upload_id: uuid.UUID | None = Form(default=None),  # noqa: B008
     user: User = Depends(get_current_user),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
 ) -> UploadAnalyzeResponse:
@@ -88,7 +91,9 @@ async def direct_upload(
         filename=file.filename or "syllabus.pdf",
         content_type=file.content_type or "application/pdf",
         file_bytes=file_bytes,
+        existing_upload_id=upload_id,
     )
+    wake_worker()
     return UploadAnalyzeResponse(
         upload_id=upload.id,
         job_id=job.id,
@@ -127,6 +132,7 @@ def analyze_upload(
     upload, job, reused = syllabus_workflow_service.enqueue_reanalysis(
         db, user=user, upload_id=upload_id
     )
+    wake_worker()
     return UploadAnalyzeResponse(
         upload_id=upload.id,
         job_id=job.id,

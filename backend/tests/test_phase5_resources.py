@@ -323,7 +323,9 @@ def test_standard_book_finder_fallback_and_rbac(
     db.add(tb)
     db.flush()
 
-    books_res = client.get(f"/api/v1/subjects/{subj.id}/books")
+    # Private syllabus books require owner/admin authentication (IDOR protection)
+    assert client.get(f"/api/v1/subjects/{subj.id}/books").status_code == 401
+    books_res = client.get(f"/api/v1/subjects/{subj.id}/books", headers=student_h)
     assert books_res.status_code == 200
     assert books_res.json()["syllabus_textbooks"][0]["is_chapter_mapping_verified"] is False
 

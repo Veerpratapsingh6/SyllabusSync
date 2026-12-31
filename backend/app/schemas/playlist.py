@@ -62,6 +62,7 @@ class PlaylistDetailOut(PlaylistSummaryOut):
 class PlaylistComparisonRequest(BaseModel):
     subject_id: uuid.UUID
     playlist_resource_ids: list[uuid.UUID] = Field(min_length=2, max_length=6)
+    preferred_language: Literal["en", "hi", "both"] | None = None
     language_filter: Literal["en", "hi", "hinglish", "other"] | None = None
     cost_filter: Literal["free", "paid", "freemium", "preview_only", "library_only"] | None = None
 
@@ -115,6 +116,12 @@ class PlaylistEvaluationScore(BaseModel):
     missing_count: int
     unknown_not_verified_count: int
     coverage_percent: float
+    suppress_coverage_percentage: bool = False
+    unknown_share_percent: float = 0.0
+    comparison_score: float = 0.0
+    score_explanation: str | None = None
+    language_match: bool | None = None
+    unit_coverage: list[dict[str, Any]] = Field(default_factory=list)
     evidence_backed_percent: float
     human_verified_topic_count: int
     accessibility_caption_ratio: float

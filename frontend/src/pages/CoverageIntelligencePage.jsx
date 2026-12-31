@@ -67,6 +67,13 @@ const HUMAN_BADGE_VARIANT = {
   disputed: 'danger',
 };
 
+const DISCOVERY_LABELS = {
+  verified: 'Discovery: Verified',
+  candidate_found_unverified: 'Discovery: Candidate (Unverified)',
+  no_reliable_resource_found: 'Discovery: None Found',
+  not_searched: 'Discovery: Not Searched',
+};
+
 function formatSeconds(sec) {
   if (sec === null || sec === undefined) return null;
   const total = Math.max(0, Number(sec));
@@ -99,7 +106,7 @@ function CoverageStatusBadge({ status }) {
 
 export function CoverageIntelligencePage() {
   const { subjectId } = useParams();
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, initializing, user } = useAuth();
   const { addToast } = useToast();
   const canReview = user?.role === 'contributor' || user?.role === 'admin';
 
@@ -151,8 +158,9 @@ export function CoverageIntelligencePage() {
   }, [subjectId]);
 
   useEffect(() => {
+    if (initializing) return;
     loadCoverage();
-  }, [loadCoverage]);
+  }, [initializing, loadCoverage]);
 
   const onJobComplete = useCallback(
     (job) => {
@@ -263,7 +271,8 @@ export function CoverageIntelligencePage() {
     if (!txTargetResource) return;
     setSubmittingTx(true);
     try {
-      const tx = await coverageApi.submitTranscript(txTargetResource.resource_id, {
+      const targetResId = txTargetResource.video_resource_id || txTargetResource.resource_id;
+      const tx = await coverageApi.submitTranscript(targetResId, {
         source_type: txSourceType,
         format: txFormat,
         language: txLang,
@@ -286,6 +295,7 @@ export function CoverageIntelligencePage() {
 
   const aiCounts = data?.ai_coverage_counts || {};
   const totalTopics = data?.total_topics || 0;
+  const suppressPct = Boolean(data?.suppress_coverage_percentage);
   const pct = (val) => (totalTopics > 0 ? Math.round(((val || 0) / totalTopics) * 100) : 0);
 
   return (
@@ -294,7 +304,7 @@ export function CoverageIntelligencePage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             to={`/subjects/${subjectId}`}
-            className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-electric-soft"
+            className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-[#444444]"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back to Subject Details
@@ -356,20 +366,31 @@ export function CoverageIntelligencePage() {
 
         {!loading && data && (
           <>
-            <Card className="border-electric/30 bg-gradient-to-br from-card via-surface to-card">
+            <Card className="border-line bg-card">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="violet">{data.subject_code}</Badge>
                 <Badge variant="neutral">{data.total_topics} syllabus topics</Badge>
+                <Badge variant="neutral">
+                  {data.evaluated_topics_count ?? 0}/{data.total_topics} evaluated
+                </Badge>
                 <Badge variant="dashed">Evidence-Based Coverage</Badge>
               </div>
-              <h1 className="mt-3 font-display text-2xl font-bold tracking-tight text-ivory sm:text-3xl">
+              <h1 className="mt-3 break-words font-display text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
                 Coverage Intelligence — {data.subject_title}
               </h1>
               <p className="mt-1.5 max-w-3xl text-sm text-muted">
                 AI coverage, human verification, and individual student progress are stored as
                 three independent planes. Absence of transcript evidence is marked{' '}
-                <strong className="text-ivory">Unknown / Not Verified</strong> — never Missing.
+                <strong className="text-[#111111]">Unknown / Not Verified</strong> — never Missing.
               </p>
+
+              {suppressPct && (
+                <div className="mt-4 rounded-xl border border-dashed border-line-strong bg-surface px-4 py-3 text-xs text-[#555555]">
+                  <strong>Note on percentages:</strong> {data.unknown_share_percent}% of topics
+                  remain Unknown / Not Verified. Headline coverage percentages are muted until
+                  sufficient inspectable evidence is available.
+                </div>
+              )}
 
               {totalTopics > 0 && (
                 <div className="mt-6">
@@ -378,58 +399,64 @@ export function CoverageIntelligencePage() {
                     aria-label="Topic coverage distribution"
                   >
                     <div
-                      className="bg-lime transition-all"
+                      className="bg-white transition-all"
                       style={{ width: `${pct(aiCounts.fully_covered)}%` }}
                       title={`Fully Covered: ${aiCounts.fully_covered || 0}`}
                     />
                     <div
-                      className="bg-electric transition-all"
+                      className="bg-amber-500 transition-all"
                       style={{ width: `${pct(aiCounts.partially_covered)}%` }}
                       title={`Partially Covered: ${aiCounts.partially_covered || 0}`}
                     />
                     <div
-                      className="bg-rose-400/80 transition-all"
+                      className="bg-red-500 transition-all"
                       style={{ width: `${pct(aiCounts.missing)}%` }}
                       title={`Missing (verified absent): ${aiCounts.missing || 0}`}
                     />
                     <div
-                      className="bg-elevated transition-all"
+                      className="bg-[#E5E5E5] transition-all"
                       style={{ width: `${pct(aiCounts.unknown_not_verified)}%` }}
                       title={`Unknown / Not Verified: ${aiCounts.unknown_not_verified || 0}`}
                     />
                   </div>
 
                   <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    <div className="rounded-xl border border-lime/35 bg-lime/10 p-3.5">
-                      <p className="text-xs font-medium text-lime/90">Fully Covered</p>
-                      <p className="mt-1 font-display text-2xl font-bold text-lime">
+                    <div className="rounded-xl border border-line-strong bg-[#F5F5F5] p-3.5">
+                      <p className="text-xs font-medium text-[#111111]">Fully Covered</p>
+                      <p className="mt-1 font-display text-2xl font-bold text-[#111111]">
                         {aiCounts.fully_covered || 0}
-                        <span className="ml-1.5 text-xs font-normal text-ivory-dim">
-                          ({pct(aiCounts.fully_covered)}%)
-                        </span>
+                        {!suppressPct && (
+                          <span className="ml-1.5 text-xs font-normal text-[#555555]">
+                            ({pct(aiCounts.fully_covered)}%)
+                          </span>
+                        )}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-electric/35 bg-electric/12 p-3.5">
-                      <p className="text-xs font-medium text-electric-soft">Partially Covered</p>
-                      <p className="mt-1 font-display text-2xl font-bold text-ivory">
+                    <div className="rounded-xl border border-line bg-surface p-3.5">
+                      <p className="text-xs font-medium text-[#444444]">Partially Covered</p>
+                      <p className="mt-1 font-display text-2xl font-bold text-[#111111]">
                         {aiCounts.partially_covered || 0}
-                        <span className="ml-1.5 text-xs font-normal text-muted">
-                          ({pct(aiCounts.partially_covered)}%)
-                        </span>
+                        {!suppressPct && (
+                          <span className="ml-1.5 text-xs font-normal text-muted">
+                            ({pct(aiCounts.partially_covered)}%)
+                          </span>
+                        )}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-rose-400/35 bg-rose-950/30 p-3.5">
-                      <p className="text-xs font-medium text-rose-200">Missing (Inspectable)</p>
-                      <p className="mt-1 font-display text-2xl font-bold text-rose-100">
+                    <div className="rounded-xl border border-[#D4D4D4] bg-elevated p-3.5">
+                      <p className="text-xs font-medium text-[#111111]">Missing (Inspectable)</p>
+                      <p className="mt-1 font-display text-2xl font-bold text-[#111111]">
                         {aiCounts.missing || 0}
-                        <span className="ml-1.5 text-xs font-normal text-rose-200/80">
-                          ({pct(aiCounts.missing)}%)
-                        </span>
+                        {!suppressPct && (
+                          <span className="ml-1.5 text-xs font-normal text-[#555555]">
+                            ({pct(aiCounts.missing)}%)
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div className="rounded-xl border border-dashed border-line-strong bg-surface p-3.5">
                       <p className="text-xs font-medium text-muted">Unknown / Not Verified</p>
-                      <p className="mt-1 font-display text-2xl font-bold text-ivory-dim">
+                      <p className="mt-1 font-display text-2xl font-bold text-[#555555]">
                         {aiCounts.unknown_not_verified || 0}
                         <span className="ml-1.5 text-xs font-normal text-muted">
                           ({pct(aiCounts.unknown_not_verified)}%)
@@ -443,9 +470,9 @@ export function CoverageIntelligencePage() {
 
             {/* Independent Planes Summary */}
             <div className="grid gap-4 md:grid-cols-2">
-              <Card className="border-ivory/15">
-                <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ivory">
-                  <ShieldCheck className="h-4 w-4 text-ivory" aria-hidden="true" />
+              <Card className="border-line">
+                <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#111111]">
+                  <ShieldCheck className="h-4 w-4 text-[#111111]" aria-hidden="true" />
                   Human Verification Plane (Evidence Records)
                 </h2>
                 <p className="mt-1 text-xs text-muted">
@@ -467,9 +494,9 @@ export function CoverageIntelligencePage() {
                 </div>
               </Card>
 
-              <Card className="border-lime/25">
-                <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-lime">
-                  <Clock className="h-4 w-4 text-lime" aria-hidden="true" />
+              <Card className="border-line">
+                <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#111111]">
+                  <Clock className="h-4 w-4 text-[#111111]" aria-hidden="true" />
                   Your Student Progress Plane
                 </h2>
                 <p className="mt-1 text-xs text-muted">
@@ -492,7 +519,7 @@ export function CoverageIntelligencePage() {
                   </div>
                 ) : (
                   <p className="mt-3 text-xs text-muted">
-                    <Link to="/login" className="font-semibold text-electric-soft hover:underline">
+                    <Link to="/login" className="font-semibold text-[#444444] hover:underline">
                       Sign in
                     </Link>{' '}
                     to view your independent topic completion status alongside coverage.
@@ -501,19 +528,27 @@ export function CoverageIntelligencePage() {
               </Card>
             </div>
 
-            {data.notices?.length > 0 && (
-              <div className="space-y-2">
-                {data.notices.map((n, idx) => (
-                  <Alert key={idx} variant="info">
-                    {n}
-                  </Alert>
-                ))}
-              </div>
-            )}
+            {(() => {
+              // Suppress duplicate percentage-suppression line since hero banner displays it.
+              const visibleNotices = (data.notices || []).filter(
+                (n) => !suppressPct || !n.includes('withheld from headlines'),
+              );
+              return (
+                visibleNotices.length > 0 && (
+                  <div className="space-y-2">
+                    {visibleNotices.map((n, idx) => (
+                      <Alert key={idx} variant="info">
+                        {n}
+                      </Alert>
+                    ))}
+                  </div>
+                )
+              );
+            })()}
 
             {/* Filter controls */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-lg font-bold text-ivory">
+              <h2 className="font-display text-lg font-bold text-[#111111]">
                 Unit &amp; Topic Evidence
               </h2>
               <div className="flex flex-wrap gap-1.5">
@@ -530,8 +565,8 @@ export function CoverageIntelligencePage() {
                     onClick={() => setStatusFilter(key)}
                     className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                       statusFilter === key
-                        ? 'border-electric bg-electric/20 text-ivory'
-                        : 'border-line-strong bg-surface text-muted hover:text-ivory'
+                        ? 'border-black bg-[#EFEFEF] text-[#111111]'
+                        : 'border-line-strong bg-surface text-muted hover:text-[#111111]'
                     }`}
                   >
                     {label}
@@ -569,12 +604,12 @@ export function CoverageIntelligencePage() {
                       >
                         <div className="flex items-center gap-3">
                           {isOpen ? (
-                            <ChevronDown className="h-4 w-4 text-electric-soft" aria-hidden="true" />
+                            <ChevronDown className="h-4 w-4 text-[#444444]" aria-hidden="true" />
                           ) : (
                             <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
                           )}
                           <div>
-                            <p className="text-sm font-semibold text-ivory">
+                            <p className="text-sm font-semibold text-[#111111]">
                               Unit {unit.unit_number}: {unit.unit_title}
                             </p>
                             <p className="mt-0.5 text-xs text-muted">
@@ -592,12 +627,21 @@ export function CoverageIntelligencePage() {
                                 <div>
                                   <Link
                                     to={`/subjects/${subjectId}/topics/${topic.topic_id}`}
-                                    className="text-sm font-semibold text-ivory hover:text-electric-soft"
+                                    className="text-sm font-semibold text-[#111111] hover:text-[#444444]"
                                   >
                                     {topic.topic_title}
                                   </Link>
                                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                                     <CoverageStatusBadge status={topic.effective_status} />
+                                    {topic.discovery_status && (
+                                      <Badge variant="violet" className="border-dashed">
+                                        {DISCOVERY_LABELS[topic.discovery_status] ||
+                                          topic.discovery_status}
+                                      </Badge>
+                                    )}
+                                    {topic.has_contradictory_evidence && (
+                                      <Badge variant="danger">Contradictory / Disputed</Badge>
+                                    )}
                                     {topic.student_progress && (
                                       <Badge variant="neutral" className="capitalize">
                                         Progress:{' '}
@@ -631,7 +675,7 @@ export function CoverageIntelligencePage() {
                                     >
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex flex-wrap items-center gap-2">
-                                          <span className="font-semibold text-ivory">
+                                          <span className="font-semibold text-[#111111]">
                                             {ev.resource_title || 'Linked Resource'}
                                           </span>
                                           {ev.resource_cost_type && (
@@ -664,35 +708,53 @@ export function CoverageIntelligencePage() {
                                       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
                                         <span>
                                           AI Confidence:{' '}
-                                          <strong className="text-ivory">
+                                          <strong className="text-[#111111]">
                                             {Math.round(Number(ev.ai_confidence_score) * 100)}%
                                           </strong>
                                         </span>
                                         {ev.semantic_similarity_score !== null && (
                                           <span>
                                             Cosine Similarity:{' '}
-                                            <strong className="font-mono text-ivory">
+                                            <strong className="font-mono text-[#111111]">
                                               {Number(ev.semantic_similarity_score).toFixed(3)}
                                             </strong>
                                           </span>
                                         )}
                                         <span>
                                           Reason:{' '}
-                                          <code className="font-mono text-electric-soft">
+                                          <code className="font-mono text-[#444444]">
                                             {ev.coverage_reason_code}
                                           </code>
                                         </span>
                                         <span>Model: {ev.analysis_model}</span>
+                                        {ev.transcript_source_type && (
+                                          <span>
+                                            Source: {ev.transcript_source_type} (
+                                            {ev.transcript_verification_status})
+                                          </span>
+                                        )}
+                                        {ev.human_verified_at && (
+                                          <span>
+                                            Reviewed:{' '}
+                                            {new Date(ev.human_verified_at).toLocaleDateString()}
+                                          </span>
+                                        )}
                                         {ev.pending_human_recheck && (
                                           <Badge variant="dashed">Pending Recheck</Badge>
                                         )}
                                       </div>
+                                      {ev.video_title && (
+                                        <p className="mt-1.5 text-[11px] text-[#555555]">
+                                          Mapped video:{' '}
+                                          <strong className="text-[#111111]">{ev.video_title}</strong>
+                                        </p>
+                                      )}
 
                                       {ev.transcript_excerpt && (
-                                        <blockquote className="mt-3 rounded-lg border-l-2 border-lime bg-card px-3.5 py-2.5 text-xs italic text-ivory-dim">
+                                        <blockquote className="mt-3 rounded-lg border-l-2 border-black bg-card px-3.5 py-2.5 text-xs italic text-[#555555]">
                                           &ldquo;{ev.transcript_excerpt}&rdquo;
                                           {ev.timestamp_start_sec !== null && (
-                                            <div className="mt-1 not-italic font-mono text-[11px] text-lime">
+                                            <div className="mt-1 not-italic font-mono text-[11px] text-[#111111]">
                                               Timestamp: {formatSeconds(ev.timestamp_start_sec)}
                                               {ev.timestamp_end_sec !== null
                                                 ? ` – ${formatSeconds(ev.timestamp_end_sec)}`
@@ -703,27 +765,29 @@ export function CoverageIntelligencePage() {
                                       )}
 
                                       {ev.human_correction_note && (
-                                        <p className="mt-2 text-[11px] text-ivory-dim">
+                                        <p className="mt-2 text-[11px] text-[#555555]">
                                           <strong>Reviewer note:</strong>{' '}
                                           {ev.human_correction_note}
                                         </p>
                                       )}
 
                                       <div className="mt-3 flex flex-wrap items-center gap-2">
-                                        {ev.resource_url && (
+                                        {(ev.video_url || ev.resource_url) && (
                                           <a
                                             href={buildTimestampUrl(
-                                              ev.resource_url,
+                                              ev.video_url || ev.resource_url,
                                               ev.timestamp_start_sec,
                                             )}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2.5 py-1.5 text-[11px] font-semibold text-electric-soft hover:bg-elevated"
+                                            className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2.5 py-1.5 text-[11px] font-semibold text-[#444444] hover:bg-elevated"
                                           >
                                             <ExternalLink className="h-3 w-3" aria-hidden="true" />
                                             {ev.timestamp_start_sec !== null
                                               ? `Open at ${formatSeconds(ev.timestamp_start_sec)}`
-                                              : 'Open Resource'}
+                                              : ev.video_url
+                                                ? 'Open Video'
+                                                : 'Open Resource'}
                                           </a>
                                         )}
                                         {isAuthenticated && (
@@ -789,10 +853,10 @@ export function CoverageIntelligencePage() {
         {reviewTarget && (
           <form onSubmit={handleSaveReview} className="space-y-4">
             <div className="rounded-xl border border-line bg-surface p-3.5 text-xs text-muted">
-              <p className="font-semibold text-ivory">{reviewTarget.resource_title}</p>
+              <p className="font-semibold text-[#111111]">{reviewTarget.resource_title}</p>
               <p className="mt-1">
                 Original immutable AI verdict:{' '}
-                <strong className="text-ivory">
+                <strong className="text-[#111111]">
                   {(STATUS_META[reviewTarget.ai_coverage_status] || {}).label ||
                     reviewTarget.ai_coverage_status}
                 </strong>{' '}
@@ -826,7 +890,7 @@ export function CoverageIntelligencePage() {
             )}
 
             <div className="space-y-1.5">
-              <label htmlFor="review-note" className="block text-xs font-medium uppercase tracking-wide text-ivory-dim">
+              <label htmlFor="review-note" className="block text-xs font-medium uppercase tracking-wide text-[#555555]">
                 Review Note {humanStatus === 'disputed' ? '(required)' : '(optional)'}
               </label>
               <textarea
@@ -835,7 +899,7 @@ export function CoverageIntelligencePage() {
                 value={reviewNote}
                 onChange={(e) => setReviewNote(e.target.value)}
                 required={humanStatus === 'disputed'}
-                className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-ivory placeholder:text-muted/60 focus:border-electric focus:outline-none"
+                className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-[#111111] placeholder:text-muted/60 focus:border-black focus:outline-none"
                 placeholder="Explain your verification decision or cite specific timestamps..."
               />
             </div>
@@ -870,13 +934,21 @@ export function CoverageIntelligencePage() {
             {historyRows.map((h) => (
               <div key={h.id} className="rounded-xl border border-line bg-surface p-3.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-ivory">{h.resource_title}</span>
-                  <CoverageStatusBadge status={h.ai_coverage_status} />
+                  <span className="font-semibold text-[#111111]">
+                    {h.video_title || h.resource_title}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {h.superseded_by_id && <Badge variant="neutral">Superseded</Badge>}
+                    <CoverageStatusBadge status={h.ai_coverage_status} />
+                  </div>
                 </div>
                 <p className="mt-1 text-muted">{h.explanation}</p>
                 <p className="mt-1 text-[11px] text-muted">
                   Tier: {TIER_LABELS[h.evidence_tier] || h.evidence_tier} • Model:{' '}
                   {h.analysis_model} • Human: {h.human_verification_status}
+                  {h.human_verified_at
+                    ? ` (${new Date(h.human_verified_at).toLocaleDateString()})`
+                    : ''}
                 </p>
               </div>
             ))}
@@ -893,10 +965,13 @@ export function CoverageIntelligencePage() {
       >
         {txTargetResource && (
           <form onSubmit={handleSubmitTranscript} className="space-y-4">
-            <Alert variant="info">
-              Submit only legally permitted transcripts (creator OAuth captions, open-licensed
-              CC/OCW text, or user-provided transcripts). Scraping YouTube captions is prohibited.
-            </Alert>
+              <p className="font-semibold text-[#111111]">
+                {txTargetResource.video_title || txTargetResource.resource_title}
+              </p>
+              <Alert variant="info">
+                Submit only legally permitted transcripts (creator OAuth captions, open-licensed
+                CC/OCW text, or user-provided transcripts). Scraping YouTube captions is prohibited.
+              </Alert>
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Select
@@ -939,7 +1014,7 @@ export function CoverageIntelligencePage() {
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="tx-license" className="block text-xs font-medium uppercase tracking-wide text-ivory-dim">
+              <label htmlFor="tx-license" className="block text-xs font-medium uppercase tracking-wide text-[#555555]">
                 License / Source Attribution{' '}
                 {txSourceType === 'open_licensed_transcript' ? '(required)' : '(optional)'}
               </label>
@@ -949,13 +1024,13 @@ export function CoverageIntelligencePage() {
                 value={txLicenseNote}
                 onChange={(e) => setTxLicenseNote(e.target.value)}
                 required={txSourceType === 'open_licensed_transcript'}
-                className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-ivory placeholder:text-muted/60 focus:border-electric focus:outline-none"
+                className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-[#111111] placeholder:text-muted/60 focus:border-black focus:outline-none"
                 placeholder="e.g., CC BY-SA 4.0, MIT OCW lecture transcript"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="tx-content" className="block text-xs font-medium uppercase tracking-wide text-ivory-dim">
+              <label htmlFor="tx-content" className="block text-xs font-medium uppercase tracking-wide text-[#555555]">
                 Transcript Content
               </label>
               <textarea
@@ -964,7 +1039,7 @@ export function CoverageIntelligencePage() {
                 required
                 value={txContent}
                 onChange={(e) => setTxContent(e.target.value)}
-                className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 font-mono text-xs text-ivory placeholder:text-muted/60 focus:border-electric focus:outline-none"
+                className="w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 font-mono text-xs text-[#111111] placeholder:text-muted/60 focus:border-black focus:outline-none"
                 placeholder="WEBVTT&#10;&#10;00:00:00.000 --> 00:01:30.000&#10;Welcome to database normalization..."
               />
             </div>

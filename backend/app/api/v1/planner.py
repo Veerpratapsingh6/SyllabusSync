@@ -1,8 +1,9 @@
 """Student dashboard, independent progress, and personalised study planner API (/api/v1)."""
 
 import uuid
+from datetime import date
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -16,6 +17,7 @@ from app.schemas.planner import (
     StudyPlanGenerateRequest,
     StudyPlanSummaryOut,
     StudyPlanTaskCreateRequest,
+    StudyPlanTaskOut,
     StudyPlanTaskUpdateRequest,
     StudyPlanUpdateRequest,
 )
@@ -97,14 +99,19 @@ def generate_study_plan(
         user=user,
         syllabus_version_id=payload.syllabus_version_id,
         subject_id=payload.subject_id,
+        subject_ids=payload.subject_ids,
         title=payload.title,
         daily_study_hours=payload.daily_study_hours,
+        hours_mode=payload.hours_mode,
+        weekly_study_hours=payload.weekly_study_hours,
+        study_days_of_week=payload.study_days_of_week,
         start_date=payload.start_date,
         target_completion_date=payload.target_completion_date,
         preferred_language=payload.preferred_language,
         difficulty_preference=payload.difficulty_preference,
         priority_subject_ids=payload.priority_subject_ids,
         include_revision_and_buffer=payload.include_revision_and_buffer,
+        exclude_completed_topics=payload.exclude_completed_topics,
         use_ai_tips=payload.use_ai_tips,
     )
     return StudyPlanDetailOut(**data)
@@ -144,6 +151,20 @@ def delete_study_plan(
 ) -> None:
     verify_origin_allowed(request)
     study_planner_service.delete_study_plan(db, user=user, plan_id=plan_id)
+
+
+@router.get("/study-plans/{plan_id}/tasks", response_model=list[StudyPlanTaskOut])
+def list_plan_tasks(
+    plan_id: uuid.UUID,
+    view: str = Query(default="all", pattern="^(all|daily|weekly|overdue)$"),
+    target_date: date | None = None,
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+) -> list[StudyPlanTaskOut]:
+    rows = study_planner_service.list_plan_tasks_filtered(
+        db, user=user, plan_id=plan_id, view=view, target_date=target_date
+    )
+    return [StudyPlanTaskOut(**r) for r in rows]
 
 
 @router.post("/study-plans/{plan_id}/tasks", response_model=StudyPlanDetailOut, status_code=201)
